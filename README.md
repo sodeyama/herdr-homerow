@@ -87,6 +87,8 @@ All of them come after your Herdr prefix, which is `ctrl+b` unless you changed i
 
 `space` takes you to the next agent that needs you. Press it again for the one after that. Agents with a question come first, then the ones that finished while you were elsewhere. When nobody else is waiting, you stay where you are.
 
+`/` shows all of this in a popup, together with every other shortcut your config sets. From a shell, `herdr plugin action invoke sodeyama.homerow.help` opens the same popup.
+
 ### What happens to Herdr's own shortcuts
 
 Some of these letters already do something in Herdr. Those shortcuts move to **the same letter with Alt**:
@@ -117,6 +119,9 @@ tabs = "qwertyuio"
 
 # Key for the next agent that waits for you. Empty turns it off.
 waiting = "space"
+
+# Key for the overview of all keys. Empty turns it off.
+help = "/"
 
 # Give unnamed tabs a name: the agent's title, or the folder.
 name_tabs = true
