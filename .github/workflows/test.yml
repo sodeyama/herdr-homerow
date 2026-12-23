@@ -1,0 +1,33 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, asset: linux-x86_64, python: "3.9" }
+          - { os: ubuntu-latest, asset: linux-x86_64, python: "3.14" }
+          - { os: macos-latest, asset: macos-aarch64, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Download the latest Herdr
+        run: |
+          curl -fsSL https://herdr.dev/latest.json -o latest.json
+          curl -fsSL "$(jq -r '.assets["${{ matrix.asset }}"]' latest.json)" -o "$RUNNER_TEMP/herdr"
+          echo "$(jq -r '.sha256["${{ matrix.asset }}"]' latest.json)  $RUNNER_TEMP/herdr" | shasum -a 256 -c
+          chmod +x "$RUNNER_TEMP/herdr"
+      - run: tests/run.sh
+        env:
+          HERDR_BIN: ${{ runner.temp }}/herdr
