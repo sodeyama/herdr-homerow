@@ -25,8 +25,8 @@ class LayoutTest(unittest.TestCase):
     def test_displaced_defaults_move_to_alt(self):
         layout, bindings, moved, skipped = resolve({})
         self.assertEqual(layout["agents"], SETTINGS["agents"])
-        self.assertIn(("a", "agent", 10), bindings)
-        self.assertIn(("q", "tab", 1), bindings)
+        self.assertIn(("a", "agent-10"), bindings)
+        self.assertIn(("q", "tab-1"), bindings)
         self.assertEqual(moved["detach"], "prefix+alt+q")
         self.assertEqual(moved["switch_tab"], "prefix+alt+1..9")
         self.assertNotIn("new_tab", moved)
@@ -37,7 +37,7 @@ class LayoutTest(unittest.TestCase):
         layout, bindings, _, skipped = resolve(keys)
         self.assertEqual(layout["agents"][:11], "123456789sd")
         self.assertEqual(layout["tabs"][:2], "qe")
-        self.assertIn(("s", "agent", 10), bindings)
+        self.assertIn(("s", "agent-10"), bindings)
         self.assertEqual(skipped, {"a": "zoom", "w": "lazygit"})
 
     def test_a_moved_default_never_steals_your_alt_key(self):
@@ -47,7 +47,7 @@ class LayoutTest(unittest.TestCase):
     def test_native_number_keys_are_reused(self):
         layout, bindings, _, skipped = resolve({"focus_agent": "prefix+1..9"})
         self.assertEqual(layout["agents"], SETTINGS["agents"])
-        self.assertEqual(bindings[0], ("a", "agent", 10))
+        self.assertEqual(bindings[0], ("a", "agent-10"))
         self.assertEqual(skipped, {})
 
     def test_number_keys_you_use_for_tabs_stay_on_tabs(self):
@@ -57,12 +57,12 @@ class LayoutTest(unittest.TestCase):
     def test_the_waiting_key_yields_to_your_own_binding(self):
         layout, bindings, _, skipped = resolve({"goto": ["prefix+g", "prefix+space"]})
         self.assertEqual(layout["waiting"], "")
-        self.assertNotIn("next", [kind for _, kind, _ in bindings])
+        self.assertNotIn("next-waiting", [action for _, action in bindings])
         self.assertEqual(skipped["space"], "goto")
 
     def test_the_waiting_key_can_be_moved_or_turned_off(self):
-        self.assertIn(("0", "next", "waiting"), resolve({}, waiting="0")[1])
-        self.assertNotIn("next", [kind for _, kind, _ in resolve({}, waiting="")[1]])
+        self.assertIn(("0", "next-waiting"), resolve({}, waiting="0")[1])
+        self.assertNotIn("next-waiting", [action for _, action in resolve({}, waiting="")[1]])
 
     def test_custom_layout_leaves_vim_pane_keys_alone(self):
         _, _, moved, _ = resolve({}, agents="123456789asdfg")
@@ -190,13 +190,49 @@ class NextWaitingTest(unittest.TestCase):
         self.assertEqual(self.tour({}, 1), [None])
 
 
+class HelpTest(unittest.TestCase):
+    KEYS = {
+        "prefix": "ctrl+a",
+        "detach": ["prefix+alt+q", "prefix+shift+q"],
+        "zoom": "ctrl+z",
+        "rename_tab": "",
+        "command": [
+            {"key": "prefix+a", "command": "sodeyama.homerow.agent-10", "description": "agent 10"},
+            {"key": "prefix+alt+g", "command": "lazygit"},
+        ],
+    }
+
+    def lines(self, columns=90, **layout):
+        return homerow.help_lines({"agents": "12a", "tabs": "qw", "waiting": "space", "help": "/", **layout}, self.KEYS, columns)
+
+    def test_it_lists_homerow_and_your_own_bindings(self):
+        text = "\n".join(self.lines())
+        for part in ("Press ctrl+a", "1 2 a", "q w", "space", "alt+q, shift+q", "ctrl+z (no prefix)", "lazygit"):
+            self.assertIn(part, text)
+        for part in ("agent 10", "rename tab"):
+            self.assertNotIn(part, text)
+
+    def test_keys_that_are_off_are_left_out(self):
+        self.assertNotIn("waiting", "\n".join(self.lines(waiting="", tabs="")))
+
+    def test_columns_line_up_next_to_wide_characters(self):
+        keys = {"command": [{"key": f"prefix+f{n}", "command": "x", "description": d} for n, d in enumerate(("日本語", "a", "b", "c"))]}
+        rows = [line for line in homerow.help_lines({"agents": "", "tabs": ""}, keys, 90) if "  f" in line]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(*(homerow.cells(row[: row.rindex("  f")]) for row in rows))
+
+    def test_it_fits_narrow_popups(self):
+        self.assertLessEqual(max(map(len, self.lines(30))), 30)
+        self.assertGreater(len(self.lines(30)), len(self.lines(120)))
+
+
 class ManifestTest(unittest.TestCase):
     def test_every_position_has_an_action(self):
         manifest = homerow.parse_toml((Path(homerow.__file__).with_name("herdr-plugin.toml")).read_text())
         actions = {action["id"] for action in manifest["actions"]}
         wanted = {f"agent-{n}" for n in range(1, homerow.MAX_AGENTS + 1)}
         wanted |= {f"tab-{n}" for n in range(1, homerow.MAX_TABS + 1)}
-        self.assertEqual(actions, wanted | {"setup", "uninstall", "next-waiting"})
+        self.assertEqual(actions, wanted | {"setup", "uninstall", *homerow.SINGLE_KEYS.values()})
         self.assertEqual(manifest["id"], homerow.PLUGIN_ID)
 
 

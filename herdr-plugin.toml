@@ -84,6 +84,19 @@ id = "next-waiting"
 title = "Go to the next agent that is waiting for you"
 command = ["python3", "homerow.py", "next"]
 
+[[actions]]
+id = "help"
+title = "homerow: show which key does what"
+command = ["sh", "-c", 'exec "$HERDR_BIN_PATH" plugin pane open --plugin sodeyama.homerow --entrypoint help']
+
+[[panes]]
+id = "help"
+title = "homerow"
+placement = "popup"
+width = 104
+height = 30
+command = ["python3", "homerow.py", "help"]
+
 # One action per position. setup decides which key runs which action.
 [[actions]]
 id = "agent-1"

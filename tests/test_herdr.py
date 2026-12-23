@@ -67,6 +67,16 @@ class HerdrTest(unittest.TestCase):
         self.herdr.pump(1)
         self.assertEqual(self.herdr.focused()["pane_id"], panes[2])
 
+    def test_slash_shows_the_keys(self):
+        self.set_up_homerow()
+        self.herdr.press("/")
+        self.eventually(lambda: "next agent waiting for you" in self.herdr.screen())
+        os.write(self.herdr.terminal, b"j")  # scrolls
+        self.herdr.pump(0.5)
+        self.assertIn("next agent waiting for you", self.herdr.screen())
+        os.write(self.herdr.terminal, b"\x1b")
+        self.eventually(lambda: "next agent waiting for you" not in self.herdr.screen())
+
     def test_tabs_follow_their_position_and_keep_their_names(self):
         workspace, pane = self.herdr.workspace("api", "claude")
         self.set_up_homerow()

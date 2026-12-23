@@ -5,6 +5,7 @@
   uninstall           take all of that out again and give tabs their names back
   sync                relabel the sidebar and the tab bar (Herdr events run this)
   next                focus the next agent that is waiting for you
+  help                show which key does what
 """
 
 import fcntl
@@ -17,6 +18,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import termios
+import tty
 import unicodedata
 
 PLUGIN_ID = "sodeyama.homerow"
@@ -27,6 +30,7 @@ BLOCK_END = "# <<< homerow <<<"
 BLOCK = re.compile(r"\n# >>> homerow >>>[^\n]*\n.*?# <<< homerow <<<", re.S)
 MAX_AGENTS = 30  # must match the actions declared in herdr-plugin.toml
 MAX_TABS = 12
+SINGLE_KEYS = {"waiting": "next-waiting", "help": "help"}  # setting -> action
 
 DEFAULT_CONFIG = """\
 # homerow settings. After editing, run:
@@ -41,6 +45,9 @@ tabs = "qwertyuio"
 # Key for the next agent that waits for you: first those with a question, then those that
 # finished. Empty turns it off.
 waiting = "space"
+
+# Key for the overview of all keys. Empty turns it off.
+help = "/"
 
 # Give unnamed tabs a name: the agent's title, or the folder when there is no agent.
 name_tabs = true
@@ -142,14 +149,18 @@ def herdr(*args, **environment):
 # --- labels ----------------------------------------------------------------
 
 
-def shorten(text, width):
-    def cells(character):
-        if unicodedata.combining(character):
-            return 0
-        return 2 if unicodedata.east_asian_width(character) in "WF" else 1
+def cells(text):
+    """How wide text is on screen."""
+    wide = sum(unicodedata.east_asian_width(character) in "WF" for character in text)
+    return len(text) + wide - sum(map(bool, map(unicodedata.combining, text)))
 
-    text = " ".join(text.split())
-    if sum(map(cells, text)) <= width:
+
+def shorten(text, width):
+    return truncate(" ".join(text.split()), width)
+
+
+def truncate(text, width):
+    if cells(text) <= width:
         return text
     kept, used = "", 1  # one cell for the ellipsis
     for character in text:
@@ -346,8 +357,10 @@ def read_settings():
         raise HomerowError(f"{path}: keys must be a-z or 0-9")
     if len(set(used)) != len(used):
         raise HomerowError(f"{path}: every key can be used only once")
-    if not re.fullmatch(r"[^\s\"\\+]*", settings["waiting"]) or (settings["waiting"] and settings["waiting"] in used):
-        raise HomerowError(f"{path}: waiting must be one key that agents and tabs do not use")
+    for name in SINGLE_KEYS:
+        others = [*used, *(settings[other] for other in SINGLE_KEYS if other != name)]
+        if not re.fullmatch(r"[^\s\"\\+]*", settings[name]) or (settings[name] and settings[name] in others):
+            raise HomerowError(f"{path}: {name} must be one key that nothing else here uses")
     if not re.fullmatch(r"(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})?", settings["label_color"]):
         raise HomerowError(f"{path}: label_color must look like #7aa2f7")
     if len(settings["agents"]) > MAX_AGENTS or len(settings["tabs"]) > MAX_TABS:
@@ -376,15 +389,17 @@ def resolve_layout(settings, keys, defaults):
                 skipped[key] = claimed[key]
             else:
                 kept += key
-                bindings.append((key, kind[:-1], position))
+                bindings.append((key, f"{kind[:-1]}-{position}"))
         layout[kind] = kept
-    if settings["waiting"] in claimed:
-        skipped[settings["waiting"]] = claimed[settings["waiting"]]
-        layout["waiting"] = ""
-    elif settings["waiting"]:
-        bindings.append((settings["waiting"], "next", "waiting"))
+    for name, action in SINGLE_KEYS.items():
+        key = settings[name]
+        if key in claimed:
+            skipped[key] = claimed[key]
+            layout[name] = ""
+        elif key:
+            bindings.append((key, action))
 
-    taken = {key for key, _, _ in bindings}
+    taken = {key for key, _ in bindings}
     moved = {}
     for name, binding in defaults.items():
         if name not in keys and prefix_keys(binding) & taken:
@@ -447,13 +462,13 @@ def add_homerow(text, bindings, moved, color=""):
     elif relocated:
         text = text[:start] + block(*relocated) + text[start:]
 
-    for key, kind, position in bindings:
+    for key, action in bindings:
         footer += [
             "[[keys.command]]",
             f'key = "prefix+{key}"',
             'type = "plugin_action"',
-            f'command = "{PLUGIN_ID}.{kind}-{position}"',
-            f'description = "{kind} {position}"',
+            f'command = "{PLUGIN_ID}.{action}"',
+            f'description = "{"homerow keys" if action == "help" else action.replace("-", " ")}"',
         ]
     if not footer:
         return text
@@ -514,7 +529,7 @@ def setup(dry_run=False):
         details = "\n  ".join(problems or ["could not add $homerow to ui.sidebar.agents.rows"])
         raise HomerowError(f"{path} was left unchanged:\n  {details}")
 
-    print(f"agents  {layout['agents']}\ntabs    {layout['tabs']}\nwaiting {layout['waiting']}")
+    print(f"agents  {layout['agents']}\ntabs    {layout['tabs']}\nwaiting {layout['waiting']}\nhelp    {layout['help']}")
     for name, binding in moved.items():
         print(f"moved   {name} -> {binding or '(unbound)'}")
     for key, owner in skipped.items():
@@ -568,6 +583,78 @@ def restore_labels():
             session_path(suffix).unlink()
 
 
+# --- help ------------------------------------------------------------------
+
+
+def help_lines(layout, keys, columns):
+    """One screen with homerow's keys and everything else the config binds."""
+
+    def shown(value):
+        bindings = [binding for binding in as_list(value) if isinstance(binding, str) and binding]
+        return ", ".join(b[len("prefix+") :] if b.startswith("prefix+") else f"{b} (no prefix)" for b in bindings)
+
+    lines = [f"Press {keys.get('prefix', 'ctrl+b')}, then:", ""]
+    own = [
+        (" ".join(layout["agents"]), "agents, in sidebar order"),
+        (" ".join(layout["tabs"]), "tabs of this workspace"),
+        (layout.get("waiting"), "next agent waiting for you"),
+        (layout.get("help"), "this overview"),
+    ]
+    own = [(key, meaning) for key, meaning in own if key]
+    room = max((len(key) for key, _ in own), default=0)
+    lines += [f"  {key:{room}}  {meaning}" for key, meaning in own]
+
+    others = [
+        (shown(value), name.replace("_", " "))
+        for name, value in keys.items()
+        if name not in ("prefix", "command", "indexed")
+    ]
+    for command in as_list(keys.get("command", [])):
+        if not command.get("command", "").startswith(PLUGIN_ID + "."):
+            others.append((shown(command.get("key")), command.get("description") or command.get("command", "")))
+    others = [(key, meaning) for key, meaning in others if key]
+    if others:
+        lines += ["", "Set in your Herdr config:", ""]
+        room = max(len(key) for key, _ in others)
+        entries = [f"  {key:{room}}  {meaning}" for key, meaning in others]
+        wide = max(map(cells, entries)) + 2
+        rows = len(entries) if columns < 2 * wide else (len(entries) + 1) // 2
+        for row in range(rows):
+            lines.append("".join(entry + " " * (wide - cells(entry)) for entry in entries[row::rows]).rstrip())
+    lines += ["", f"All other shortcuts: {shown(keys.get('help', 'prefix+?'))}"]
+    return [truncate(line, columns) for line in lines]
+
+
+def show_help():
+    layout = read_json(plugin_state_dir() / "layout.json", None)
+    if not layout:
+        raise HomerowError("run setup first: herdr plugin action invoke sodeyama.homerow.setup")
+    keys = parse_toml(read_config(herdr_config_path())).get("keys", {})
+    if os.environ.get("HERDR_PLUGIN_ENTRYPOINT_ID"):
+        page(lambda columns: help_lines(layout, keys, columns))
+    else:
+        print("\n".join(help_lines(layout, keys, shutil.get_terminal_size().columns)))
+
+
+def page(render):
+    """Show lines in a popup. j, k and the arrows scroll, any other key closes."""
+    saved, first = termios.tcgetattr(0), 0
+    try:
+        tty.setcbreak(0)
+        while True:
+            columns, rows = shutil.get_terminal_size()
+            lines = render(columns)
+            first = max(0, min(first, len(lines) - rows))
+            sys.stdout.write("\x1b[?25l\x1b[2J\x1b[H" + "\n".join(lines[first : first + rows]))
+            sys.stdout.flush()
+            step = {b"j": 1, b"\x1b[B": 1, b"\x1bOB": 1, b"k": -1, b"\x1b[A": -1, b"\x1bOA": -1}.get(os.read(0, 64))
+            if not step:
+                return
+            first += step
+    finally:
+        termios.tcsetattr(0, termios.TCSADRAIN, saved)
+
+
 def main(arguments):
     commands = {
         ("setup",): setup,
@@ -575,6 +662,7 @@ def main(arguments):
         ("uninstall",): uninstall,
         ("sync",): sync,
         ("next",): go_to_next_waiting,
+        ("help",): show_help,
     }
     command = commands.get(tuple(arguments))
     if not command:
