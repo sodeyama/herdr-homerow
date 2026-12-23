@@ -1,0 +1,176 @@
+<div align="center">
+
+<img src="assets/logo.svg" alt="homerow" width="470">
+
+**One key for every agent and every tab in [Herdr](https://herdr.dev).**
+
+[![test](https://github.com/sodeyama/herdr-homerow/actions/workflows/test.yml/badge.svg)](https://github.com/sodeyama/herdr-homerow/actions/workflows/test.yml)
+![Herdr 0.9.5+](https://img.shields.io/badge/Herdr-0.9.5%2B-bb9af7)
+![macOS and Linux](https://img.shields.io/badge/macOS%20%7C%20Linux-7aa2f7)
+![no dependencies](https://img.shields.io/badge/dependencies-none-9ece6a)
+[![MIT](https://img.shields.io/badge/license-MIT-e0af68)](LICENSE)
+
+<img src="assets/demo/demo.gif" alt="Pressing ctrl+b and a letter jumps straight to the agent or tab that shows that letter" width="860">
+
+<sub>Real Herdr, real homerow, mock agents.</sub>
+
+</div>
+
+Herdr can jump to an agent or tab by number, but only to the first nine, and the screen doesn't tell you which number is which. With a dozen agents running, you end up counting rows.
+
+homerow writes the key next to each one: `[a]` in the sidebar, `q` in the tab bar. Press your prefix, then that key, and you're there.
+
+- **Up to 25 agents and 9 tabs**, each one key after the prefix
+- **Labels stay correct** when you open, close, move or rename things
+- **Unnamed tabs get a name**: the agent's title, or the folder
+- **Your own key bindings win.** homerow only takes keys you haven't assigned, and uninstalling restores your config
+- **Works with stock Herdr.** No fork, no patch, no background process
+
+## Install
+
+You need Herdr 0.9.5 or later and Python 3.9 or later. Run these inside Herdr:
+
+```sh
+herdr plugin install sodeyama/herdr-homerow
+herdr plugin action invoke sodeyama.homerow.setup
+```
+
+The first command shows you what will run and asks before installing. The second adds the key bindings to your Herdr config, after saving a backup next to it.
+
+<details>
+<summary><b>One-line install</b></summary>
+
+<br>
+
+This does both steps without asking:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sodeyama/herdr-homerow/main/install.sh | sh
+```
+
+</details>
+
+<details>
+<summary><b>Update</b></summary>
+
+<br>
+
+```sh
+herdr plugin update sodeyama.homerow
+herdr plugin action invoke sodeyama.homerow.setup
+```
+
+</details>
+
+<details>
+<summary><b>Uninstall</b></summary>
+
+<br>
+
+Run both, in this order. The first restores your config and tab names, the second removes the plugin.
+
+```sh
+herdr plugin action invoke sodeyama.homerow.uninstall
+herdr plugin uninstall sodeyama.homerow
+```
+
+</details>
+
+## The keys
+
+<div align="center">
+<img src="assets/keyboard.svg" alt="Number row, home row and bottom row go to agents. The top letter row goes to tabs. C still opens a new tab." width="720">
+</div>
+
+All of them come after your Herdr prefix, which is `ctrl+b` unless you changed it.
+
+### What happens to Herdr's own shortcuts
+
+Some of these letters already do something in Herdr. Those shortcuts move to **the same letter with Alt**:
+
+| Was | Now | |
+|---|---|---|
+| `prefix` `q` | `prefix` `alt+q` | detach |
+| `prefix` `h` `j` `k` `l` | `prefix` `alt+h` `j` `k` `l` | move between panes |
+| `prefix` `x` | `prefix` `alt+x` | close pane |
+| `prefix` `z` | `prefix` `alt+z` | zoom |
+| `prefix` `1`…`9` | `prefix` `alt+1`…`9` | go to tab by number |
+
+The same goes for `b`, `e`, `g`, `n`, `o`, `p`, `r`, `s`, `v` and `w`. Setup lists every shortcut it moves. If you'd rather keep some of them, give homerow fewer keys, as shown below.
+
+> [!IMPORTANT]
+> On macOS, your terminal must send Option as Alt for the moved shortcuts to work. In Ghostty, that's `macos-option-as-alt = true`. In iTerm2, set the Option key to `+Esc` under Settings > Profiles > Keys.
+
+## Configure
+
+Settings live in `config.toml` in the folder printed by `herdr plugin config-dir sodeyama.homerow`:
+
+```toml
+# Keys for agents, in sidebar order.
+agents = "123456789asdfghjklzxvbnmp"
+
+# Keys for the tabs of the current workspace, left to right.
+tabs = "qwertyuio"
+
+# Give unnamed tabs a name: the agent's title, or the folder.
+name_tabs = true
+
+# Longest automatic tab name, in terminal cells.
+tab_name_width = 20
+
+# Color of the labels in the sidebar. Empty follows your theme.
+label_color = "#e0af68"
+```
+
+Run setup again after editing.
+
+**Keep `h` `j` `k` `l` for panes**, plus zoom, split and close:
+
+```toml
+agents = "123456789asdfg"
+```
+
+**Keep every Herdr shortcut except the numbers.** Tabs stay unlabeled:
+
+```toml
+agents = "123456789adfimtuy"
+tabs = ""
+```
+
+## How it works
+
+```text
+ something changes in Herdr ──▶ homerow.py ──▶ [a] in the sidebar, q in the tab bar
+                                     │
+                                     ▼
+                                 jump map
+                                     │
+ prefix + a ──▶ hop.sh ──────────────┴──▶ focus that agent
+```
+
+Herdr runs `homerow.py` when agents, tabs or workspaces change. It labels them and saves which key leads where. A keypress runs `hop.sh`, a tiny shell script that reads that map, so a key always goes to what its label shows. The script took about 20 ms per jump on an M-series Mac.
+
+Everything goes through Herdr's public plugin API.
+
+## Good to know
+
+- **Tab labels are real tab names.** Herdr has no other way for a plugin to write in the tab bar, so `logs` becomes `w logs`, and scripts that look up tabs by name will see that. Uninstalling restores your names. Tabs you never named keep their number as a fixed name.
+- **Don't combine it with another plugin that renames tabs.** They will overwrite each other. Set `name_tabs = false` if you only want the keys.
+- **Labels follow the sidebar's "spaces" order.** With `agent_panel_sort = "priority"`, the rows move around but each agent keeps its key.
+- **One machine at a time.** Agents on machines connected over SSH are not labeled by your local homerow.
+- **An agent's new title** shows up in the tab bar at the next event, such as the agent finishing or you switching tabs.
+
+## Development
+
+```sh
+git clone https://github.com/sodeyama/herdr-homerow
+cd herdr-homerow
+herdr plugin link .   # use your working copy
+tests/run.sh          # unit tests, then a real Herdr in a throwaway sandbox
+```
+
+The tests never touch your Herdr config or sessions. Set `HERDR_BIN` to test against another Herdr binary. To record the demo again, see [`assets/demo`](assets/demo).
+
+## License
+
+[MIT](LICENSE). homerow is a community plugin and is not affiliated with Herdr.
