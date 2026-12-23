@@ -21,6 +21,7 @@ Herdr can jump to an agent or tab by number, but only to the first nine, and the
 homerow writes the key next to each one: `[a]` in the sidebar, `q` in the tab bar. Press your prefix, then that key, and you're there.
 
 - **Up to 25 agents and 9 tabs**, each one key after the prefix
+- **Space goes to whoever is waiting for you**: agents with a question first, then finished ones
 - **Labels stay correct** when you open, close, move or rename things
 - **Unnamed tabs get a name**: the agent's title, or the folder
 - **Your own key bindings win.** homerow only takes keys you haven't assigned, and uninstalling restores your config
@@ -79,10 +80,12 @@ herdr plugin uninstall sodeyama.homerow
 ## The keys
 
 <div align="center">
-<img src="assets/keyboard.svg" alt="Number row, home row and bottom row go to agents. The top letter row goes to tabs. C still opens a new tab." width="720">
+<img src="assets/keyboard.svg" alt="Number row, home row and bottom row go to agents. The top letter row goes to tabs. C still opens a new tab. Space goes to the next agent that is waiting." width="720">
 </div>
 
 All of them come after your Herdr prefix, which is `ctrl+b` unless you changed it.
+
+`space` takes you to the next agent that needs you. Press it again for the one after that. Agents with a question come first, then the ones that finished while you were elsewhere. When nobody else is waiting, you stay where you are.
 
 ### What happens to Herdr's own shortcuts
 
@@ -111,6 +114,9 @@ agents = "123456789asdfghjklzxvbnmp"
 
 # Keys for the tabs of the current workspace, left to right.
 tabs = "qwertyuio"
+
+# Key for the next agent that waits for you. Empty turns it off.
+waiting = "space"
 
 # Give unnamed tabs a name: the agent's title, or the folder.
 name_tabs = true
@@ -148,7 +154,7 @@ tabs = ""
  prefix + a ──▶ hop.sh ──────────────┴──▶ focus that agent
 ```
 
-Herdr runs `homerow.py` when agents, tabs or workspaces change. It labels them and saves which key leads where. A keypress runs `hop.sh`, a tiny shell script that reads that map, so a key always goes to what its label shows. The script took about 20 ms per jump on an M-series Mac.
+Herdr runs `homerow.py` when agents, tabs or workspaces change. It labels them and saves which key leads where. A keypress runs `hop.sh`, a tiny shell script that reads that map, so a key always goes to what its label shows. The script took about 20 ms per jump on an M-series Mac. `space` asks Herdr who is waiting at that moment instead of reading the map.
 
 Everything goes through Herdr's public plugin API.
 
