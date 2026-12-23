@@ -130,7 +130,7 @@ Run setup again after editing.
 agents = "123456789asdfg"
 ```
 
-**Keep every Herdr shortcut except the numbers.** Tabs stay unlabeled:
+**Keep every Herdr shortcut except the numbers.** Tabs get no key:
 
 ```toml
 agents = "123456789adfimtuy"
@@ -155,7 +155,7 @@ Everything goes through Herdr's public plugin API.
 ## Good to know
 
 - **Tab labels are real tab names.** Herdr has no other way for a plugin to write in the tab bar, so `logs` becomes `w logs`, and scripts that look up tabs by name will see that. Uninstalling restores your names. Tabs you never named keep their number as a fixed name.
-- **Don't combine it with another plugin that renames tabs.** They will overwrite each other. Set `name_tabs = false` if you only want the keys.
+- **Don't combine it with another plugin that renames tabs.** They will overwrite each other. To leave tab names alone, set `tabs = ""` and `name_tabs = false`; agents keep their keys.
 - **Labels follow the sidebar's "spaces" order.** With `agent_panel_sort = "priority"`, the rows move around but each agent keeps its key.
 - **One machine at a time.** Agents on machines connected over SSH are not labeled by your local homerow.
 - **An agent's new title** shows up in the tab bar at the next event, such as the agent finishing or you switching tabs.
