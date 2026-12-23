@@ -80,7 +80,7 @@ herdr plugin uninstall sodeyama.homerow
 ## The keys
 
 <div align="center">
-<img src="assets/keyboard.svg" alt="Number row, home row and bottom row go to agents. The top letter row goes to tabs. C still opens a new tab. Space goes to the next agent that is waiting." width="720">
+<img src="assets/keyboard.svg" alt="Number row, home row and bottom row go to agents. The top letter row goes to tabs. C still opens a new tab. Space goes to the next agent that is waiting. Slash opens the overview." width="740">
 </div>
 
 All of them come after your Herdr prefix, which is `ctrl+b` unless you changed it.
