@@ -54,6 +54,16 @@ class LayoutTest(unittest.TestCase):
         layout, _, _, _ = resolve({"switch_tab": "prefix+1..9"})
         self.assertEqual(layout["agents"][:2], "as")
 
+    def test_the_waiting_key_yields_to_your_own_binding(self):
+        layout, bindings, _, skipped = resolve({"goto": ["prefix+g", "prefix+space"]})
+        self.assertEqual(layout["waiting"], "")
+        self.assertNotIn("next", [kind for _, kind, _ in bindings])
+        self.assertEqual(skipped["space"], "goto")
+
+    def test_the_waiting_key_can_be_moved_or_turned_off(self):
+        self.assertIn(("0", "next", "waiting"), resolve({}, waiting="0")[1])
+        self.assertNotIn("next", [kind for _, kind, _ in resolve({}, waiting="")[1]])
+
     def test_custom_layout_leaves_vim_pane_keys_alone(self):
         _, _, moved, _ = resolve({}, agents="123456789asdfg")
         self.assertNotIn("focus_pane_left", moved)
@@ -143,13 +153,50 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(list(tokens.values()), ["[1]", "[2]", "[a]", None])
 
 
+class NextWaitingTest(unittest.TestCase):
+    def tour(self, statuses, presses, start=None):
+        """Press the key over and over; looking at a finished agent makes it idle, as in Herdr."""
+        statuses, focused, last, visited = dict(statuses), start, None, []
+        for _ in range(presses):
+            agents = [{"pane_id": p, "agent_status": s, "focused": p == focused} for p, s in statuses.items()]
+            stop = homerow.next_waiting(agents, last)
+            if not stop:
+                visited.append(None)
+                continue
+            focused, last = stop["pane"], stop
+            visited.append(focused)
+            if statuses[focused] == "done":
+                statuses[focused] = "idle"
+        return visited
+
+    def test_questions_come_first_and_every_finished_agent_is_reached(self):
+        statuses = {"a": "done", "b": "blocked", "c": "working", "d": "done", "e": "blocked", "f": "idle"}
+        self.assertEqual(self.tour(statuses, 6), ["b", "e", "a", "d", "b", "e"])
+
+    def test_the_round_starts_over_after_you_went_elsewhere(self):
+        agents = [
+            {"pane_id": "a", "agent_status": "blocked", "focused": False},
+            {"pane_id": "b", "agent_status": "blocked", "focused": False},
+            {"pane_id": "c", "agent_status": "working", "focused": True},
+        ]
+        self.assertEqual(homerow.next_waiting(agents, {"pane": "a", "rank": 0, "position": 0})["pane"], "a")
+
+    def test_it_never_stays_on_the_agent_you_are_looking_at(self):
+        self.assertEqual(self.tour({"a": "blocked", "b": "blocked"}, 2, start="a"), ["b", "a"])
+        self.assertEqual(self.tour({"a": "blocked", "b": "working"}, 1, start="a"), [None])
+
+    def test_nobody_is_waiting(self):
+        self.assertEqual(self.tour({"a": "idle", "b": "working"}, 1), [None])
+        self.assertEqual(self.tour({}, 1), [None])
+
+
 class ManifestTest(unittest.TestCase):
     def test_every_position_has_an_action(self):
         manifest = homerow.parse_toml((Path(homerow.__file__).with_name("herdr-plugin.toml")).read_text())
         actions = {action["id"] for action in manifest["actions"]}
         wanted = {f"agent-{n}" for n in range(1, homerow.MAX_AGENTS + 1)}
         wanted |= {f"tab-{n}" for n in range(1, homerow.MAX_TABS + 1)}
-        self.assertEqual(actions, wanted | {"setup", "uninstall"})
+        self.assertEqual(actions, wanted | {"setup", "uninstall", "next-waiting"})
         self.assertEqual(manifest["id"], homerow.PLUGIN_ID)
 
 

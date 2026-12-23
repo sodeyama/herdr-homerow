@@ -79,6 +79,11 @@ command = ["python3", "homerow.py", "sync"]
 on = "pane.agent_status_changed"
 command = ["python3", "homerow.py", "sync"]
 
+[[actions]]
+id = "next-waiting"
+title = "Go to the next agent that is waiting for you"
+command = ["python3", "homerow.py", "next"]
+
 # One action per position. setup decides which key runs which action.
 [[actions]]
 id = "agent-1"

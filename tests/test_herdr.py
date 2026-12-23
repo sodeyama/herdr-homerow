@@ -54,6 +54,19 @@ class HerdrTest(unittest.TestCase):
         self.herdr.pump(1)
         self.assert_jump("2", "pane_id", panes[3])
 
+    def test_space_visits_everyone_who_is_waiting(self):
+        panes = [self.herdr.workspace(f"project-{number}", "claude")[1] for number in range(1, 6)]
+        for pane, states in ((panes[1], ("working", "idle")), (panes[2], ("blocked",)), (panes[4], ("working", "idle"))):
+            for state in states:
+                self.herdr.agent(pane, state=state)
+        self.set_up_homerow()
+        for position in (3, 2, 5, 3):  # the question, both finished ones, the question again
+            self.assert_jump(" ", "pane_id", panes[position - 1])
+        self.herdr.agent(panes[2], state="working")
+        self.herdr.press(" ")
+        self.herdr.pump(1)
+        self.assertEqual(self.herdr.focused()["pane_id"], panes[2])
+
     def test_tabs_follow_their_position_and_keep_their_names(self):
         workspace, pane = self.herdr.workspace("api", "claude")
         self.set_up_homerow()

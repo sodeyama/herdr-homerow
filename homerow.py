@@ -4,6 +4,7 @@
   setup [--dry-run]   add the key bindings and the sidebar label to Herdr's config.toml
   uninstall           take all of that out again and give tabs their names back
   sync                relabel the sidebar and the tab bar (Herdr events run this)
+  next                focus the next agent that is waiting for you
 """
 
 import fcntl
@@ -36,6 +37,10 @@ agents = "123456789asdfghjklzxvbnmp"
 
 # Keys for the tabs of the current workspace, left to right.
 tabs = "qwertyuio"
+
+# Key for the next agent that waits for you: first those with a question, then those that
+# finished. Empty turns it off.
+waiting = "space"
 
 # Give unnamed tabs a name: the agent's title, or the folder when there is no agent.
 name_tabs = true
@@ -232,6 +237,40 @@ def sync_once():
         attempt("tab.rename", tab_id=tab_id, label=label)
 
 
+def next_waiting(agents, last):
+    """Whom to visit next, as {pane, rank, position}. None when nobody else is waiting.
+
+    Agents with a question come before finished ones, each group in sidebar order. A finished
+    agent stops waiting as soon as you look at it, so `last` remembers where the round was.
+    """
+    ranks = {"blocked": 0, "done": 1}
+    waiting, here = [], None
+    for position, agent in enumerate(agents):
+        stop = {"pane": agent["pane_id"], "rank": ranks.get(agent["agent_status"]), "position": position}
+        if agent["focused"]:
+            here = last if last and last["pane"] == stop["pane"] else stop
+        elif stop["rank"] is not None:
+            waiting.append(stop)
+
+    def order(stop):
+        return stop["rank"], stop["position"]
+
+    waiting.sort(key=order)
+    if here and here["rank"] is not None:
+        waiting.sort(key=lambda stop: order(stop) <= order(here))  # stable: the rest of the round first
+    return waiting[0] if waiting else None
+
+
+def go_to_next_waiting():
+    path = session_path(".waiting.json")
+    stop = next_waiting(request("session.snapshot")["snapshot"]["agents"], read_json(path, None))
+    if stop:
+        request("agent.focus", target=stop["pane"])
+        write_atomic(path, json.dumps(stop))
+    else:
+        notify("No one is waiting", "No other agent has a question or a finished turn")
+
+
 def attempt(method, **params):
     try:
         request(method, **params)
@@ -307,6 +346,8 @@ def read_settings():
         raise HomerowError(f"{path}: keys must be a-z or 0-9")
     if len(set(used)) != len(used):
         raise HomerowError(f"{path}: every key can be used only once")
+    if not re.fullmatch(r"[^\s\"\\+]*", settings["waiting"]) or (settings["waiting"] and settings["waiting"] in used):
+        raise HomerowError(f"{path}: waiting must be one key that agents and tabs do not use")
     if not re.fullmatch(r"(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})?", settings["label_color"]):
         raise HomerowError(f"{path}: label_color must look like #7aa2f7")
     if len(settings["agents"]) > MAX_AGENTS or len(settings["tabs"]) > MAX_TABS:
@@ -337,6 +378,11 @@ def resolve_layout(settings, keys, defaults):
                 kept += key
                 bindings.append((key, kind[:-1], position))
         layout[kind] = kept
+    if settings["waiting"] in claimed:
+        skipped[settings["waiting"]] = claimed[settings["waiting"]]
+        layout["waiting"] = ""
+    elif settings["waiting"]:
+        bindings.append((settings["waiting"], "next", "waiting"))
 
     taken = {key for key, _, _ in bindings}
     moved = {}
@@ -468,7 +514,7 @@ def setup(dry_run=False):
         details = "\n  ".join(problems or ["could not add $homerow to ui.sidebar.agents.rows"])
         raise HomerowError(f"{path} was left unchanged:\n  {details}")
 
-    print(f"agents  {layout['agents']}\ntabs    {layout['tabs']}")
+    print(f"agents  {layout['agents']}\ntabs    {layout['tabs']}\nwaiting {layout['waiting']}")
     for name, binding in moved.items():
         print(f"moved   {name} -> {binding or '(unbound)'}")
     for key, owner in skipped.items():
@@ -517,7 +563,7 @@ def restore_labels():
     for pane in snapshot["panes"]:
         if "homerow" in pane.get("tokens", {}):
             attempt("pane.report_metadata", pane_id=pane["pane_id"], source=PLUGIN_ID, tokens={"homerow": None})
-    for suffix in (".tabs.json", ".jumps", ".pending", ".lock"):
+    for suffix in (".tabs.json", ".jumps", ".pending", ".lock", ".waiting.json"):
         if session_path(suffix).exists():
             session_path(suffix).unlink()
 
@@ -528,6 +574,7 @@ def main(arguments):
         ("setup", "--dry-run"): lambda: setup(dry_run=True),
         ("uninstall",): uninstall,
         ("sync",): sync,
+        ("next",): go_to_next_waiting,
     }
     command = commands.get(tuple(arguments))
     if not command:
