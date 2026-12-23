@@ -13,13 +13,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, asset: linux-x86_64, python: "3.9" }
+          - { os: ubuntu-24.04, asset: linux-x86_64, python: "3.9" }
           - { os: ubuntu-latest, asset: linux-x86_64, python: "3.14" }
           - { os: macos-latest, asset: macos-aarch64, python: "3.13" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Download the latest Herdr
