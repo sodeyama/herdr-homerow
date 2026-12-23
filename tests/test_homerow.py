@@ -133,6 +133,10 @@ class PlanTest(unittest.TestCase):
         _, _, renames, _ = self.plan(["1"], name_tabs=False)
         self.assertEqual(renames, {"w1:t1": "q"})
 
+    def test_tab_names_can_be_left_alone(self):
+        _, jumps, renames, _ = self.plan(["1", "logs"], tabs="", name_tabs=False)
+        self.assertEqual((jumps, renames), ([], {}))
+
     def test_agents_beyond_the_last_key_get_no_label(self):
         agents = [{"pane_id": f"w1:p{n}", "tab_id": "w1:t1"} for n in range(1, 5)]
         tokens, _, _, _ = self.plan(["1"], agents=agents)
