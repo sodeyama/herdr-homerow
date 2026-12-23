@@ -1,0 +1,144 @@
+"""End-to-end tests against a real Herdr. Set HERDR_BIN to test a specific binary."""
+
+import os
+import shutil
+import unittest
+
+from sandbox import CONFIG, Sandbox
+
+BINARY = os.environ.get("HERDR_BIN") or shutil.which("herdr")
+
+
+@unittest.skipUnless(BINARY, "herdr is not installed")
+class HerdrTest(unittest.TestCase):
+    config = CONFIG
+
+    def setUp(self):
+        self.herdr = Sandbox(BINARY, self.config)
+        self.addCleanup(self.herdr.close)
+        self.herdr.start()
+        self.herdr.link_plugin()
+
+    def set_up_homerow(self):
+        self.herdr.action("setup")
+        self.eventually(lambda: "homerow.tab-1" in self.herdr.config.read_text())
+        self.herdr.pump(1)
+
+    def eventually(self, condition, message=None):
+        self.assertTrue(self.herdr.wait(condition), message)
+
+    def assert_labels(self, workspace, expected):
+        self.herdr.wait(lambda: self.herdr.labels(workspace) == expected)
+        self.assertEqual(self.herdr.labels(workspace), expected)
+
+    def assert_jump(self, key, field, target):
+        self.herdr.press(key)
+        self.eventually(lambda: self.herdr.focused()[field] == target, f"prefix+{key} did not reach {target}")
+
+    def test_agents_past_nine_are_one_key_away(self):
+        panes = [self.herdr.workspace(f"project-{number}", "claude")[1] for number in range(1, 13)]
+        self.set_up_homerow()
+        screen = self.herdr.screen()
+        for label in ("[1]", "[9]", "[a]", "[s]", "[d]"):
+            self.assertIn(label, screen)
+        for key, position in (("a", 10), ("d", 12), ("1", 1), ("9", 9), ("s", 11)):
+            self.assert_jump(key, "pane_id", panes[position - 1])
+
+    def test_labels_move_up_when_an_agent_leaves(self):
+        panes = [self.herdr.workspace(f"project-{number}", "claude")[1] for number in range(1, 5)]
+        self.set_up_homerow()
+        self.herdr.run("pane", "close", panes[1])
+        self.herdr.pump(1)
+        self.assert_jump("2", "pane_id", panes[2])
+        self.herdr.run("pane", "release-agent", panes[2], "--source", "custom:test", "--agent", "claude")
+        self.herdr.pump(1)
+        self.assert_jump("2", "pane_id", panes[3])
+
+    def test_tabs_follow_their_position_and_keep_their_names(self):
+        workspace, pane = self.herdr.workspace("api", "claude")
+        self.set_up_homerow()
+        self.assert_labels(workspace, ["q api"])
+        tabs = [self.herdr.focused()["tab_id"]]
+        for name in ("web", "docs"):
+            (self.herdr.root / name).mkdir()
+            tabs.append(
+                self.herdr.call(
+                    "tab", "create", "--workspace", workspace, "--cwd", str(self.herdr.root / name), "--no-focus"
+                )["tab"]["tab_id"]
+            )
+        self.assert_labels(workspace, ["q api", "w web", "e docs"])
+        self.assertIn(" w web ", self.jump_and_draw(pane))
+
+        self.herdr.run("tab", "rename", tabs[2], "e release notes")
+        self.assert_labels(workspace, ["q api", "w web", "e release notes"])
+        self.herdr.run("tab", "rename", tabs[2], "notes")
+        self.assert_labels(workspace, ["q api", "w web", "e notes"])
+        self.assert_jump("e", "tab_id", tabs[2])
+
+        self.herdr.run("tab", "close", tabs[1])
+        self.assert_labels(workspace, ["q api", "w notes"])
+        self.assert_jump("q", "pane_id", pane)
+        self.assert_jump("w", "tab_id", tabs[2])
+
+    def jump_and_draw(self, pane):
+        self.assert_jump("1", "pane_id", pane)
+        return self.herdr.screen()
+
+    def test_restart_keeps_names_and_keys(self):
+        workspace, pane = self.herdr.workspace("api")
+        self.set_up_homerow()
+        tab = self.herdr.call("tab", "create", "--workspace", workspace, "--label", "logs", "--no-focus")["tab"]
+        self.assert_labels(workspace, ["q api", "w logs"])
+        self.herdr.stop()
+        self.herdr.start()
+        self.assert_labels(workspace, ["q api", "w logs"])
+        self.herdr.run("tab", "focus", tab["tab_id"])
+        self.herdr.pump(0.5)
+        self.assert_jump("q", "pane_id", pane)
+
+    def test_uninstall_leaves_no_trace(self):
+        workspace, _ = self.herdr.workspace("api", "claude")
+        tab = self.herdr.call("tab", "create", "--workspace", workspace, "--label", "logs", "--no-focus")["tab"]
+        before = self.herdr.config.read_text()
+        self.set_up_homerow()
+        self.assert_labels(workspace, ["q api", "w logs"])
+        self.herdr.action("uninstall")
+        self.assert_labels(workspace, ["1", "logs"])
+        self.eventually(lambda: self.herdr.config.read_text() == before)
+        self.herdr.run("tab", "rename", tab["tab_id"], "build")
+        self.herdr.pump(1)
+        self.assert_labels(workspace, ["1", "build"])
+        self.assertNotIn("[1]", self.herdr.screen())
+
+    def test_config_stays_valid(self):
+        self.set_up_homerow()
+        self.assertIn("config: ok", self.herdr.run("config", "check").stdout)
+
+
+class CustomisedHerdrTest(HerdrTest):
+    """The same behaviour on top of a config that already has keys and sidebar rows."""
+
+    config = CONFIG.replace("[ui]\n", '[ui]\nagent_panel_sort = "priority"\n') + """
+[keys]
+prefix = "ctrl+b" # tmux
+detach = "prefix+alt+d"
+
+[ui.sidebar.agents]
+rows = [
+  # keep it short
+  ["state_icon", "workspace"],
+  ["agent"]
+]
+
+[ui.sidebar.agents.rows_by_agent]
+claude = [["state_icon", "workspace"], ["terminal_title_stripped"]]
+
+[[keys.command]]
+key = "prefix+alt+g"
+type = "popup"
+command = "lazygit"
+"""
+
+
+if __name__ == "__main__":
+    unittest.main()

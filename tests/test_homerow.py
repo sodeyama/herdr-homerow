@@ -1,0 +1,153 @@
+"""Fast tests for the parts that never talk to Herdr."""
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import homerow
+
+DEFAULTS = {
+    "detach": "prefix+q",
+    "close_pane": "prefix+x",
+    "new_tab": "prefix+c",
+    "focus_pane_left": "prefix+h",
+    "switch_tab": "prefix+1..9",
+}
+SETTINGS = homerow.parse_toml(homerow.DEFAULT_CONFIG)
+
+
+def resolve(keys, **settings):
+    return homerow.resolve_layout({**SETTINGS, **settings}, keys, DEFAULTS)
+
+
+class LayoutTest(unittest.TestCase):
+    def test_displaced_defaults_move_to_alt(self):
+        layout, bindings, moved, skipped = resolve({})
+        self.assertEqual(layout["agents"], SETTINGS["agents"])
+        self.assertIn(("a", "agent", 10), bindings)
+        self.assertIn(("q", "tab", 1), bindings)
+        self.assertEqual(moved["detach"], "prefix+alt+q")
+        self.assertEqual(moved["switch_tab"], "prefix+alt+1..9")
+        self.assertNotIn("new_tab", moved)
+        self.assertEqual(skipped, {})
+
+    def test_your_own_bindings_win(self):
+        keys = {"zoom": ["prefix+a"], "command": [{"key": "prefix+w", "command": "lazygit"}]}
+        layout, bindings, _, skipped = resolve(keys)
+        self.assertEqual(layout["agents"][:11], "123456789sd")
+        self.assertEqual(layout["tabs"][:2], "qe")
+        self.assertIn(("s", "agent", 10), bindings)
+        self.assertEqual(skipped, {"a": "zoom", "w": "lazygit"})
+
+    def test_a_moved_default_never_steals_your_alt_key(self):
+        _, _, moved, _ = resolve({"zoom": "prefix+alt+q"})
+        self.assertEqual(moved["detach"], "")
+
+    def test_native_number_keys_are_reused(self):
+        layout, bindings, _, skipped = resolve({"focus_agent": "prefix+1..9"})
+        self.assertEqual(layout["agents"], SETTINGS["agents"])
+        self.assertEqual(bindings[0], ("a", "agent", 10))
+        self.assertEqual(skipped, {})
+
+    def test_number_keys_you_use_for_tabs_stay_on_tabs(self):
+        layout, _, _, _ = resolve({"switch_tab": "prefix+1..9"})
+        self.assertEqual(layout["agents"][:2], "as")
+
+    def test_custom_layout_leaves_vim_pane_keys_alone(self):
+        _, _, moved, _ = resolve({}, agents="123456789asdfg")
+        self.assertNotIn("focus_pane_left", moved)
+
+
+class ConfigTest(unittest.TestCase):
+    CONFIGS = {
+        "empty": "",
+        "no trailing newline": 'onboarding = false',
+        "keys": '[keys] # mine\nprefix = "ctrl+a"\n\n[ui]\nmouse_capture = true\n',
+        "rows": '[ui.sidebar.agents]\nrow_gap = 1\nrows = [\n  # first\n  ["agent"]\n]\n[keys]\n',
+        "icon first": '[ui.sidebar.agents]\nrows = [["state_icon", "workspace"], ["agent"]]\n',
+        "icon only": '[ui.sidebar.agents]\nrows = [["state_icon"]]\n',
+        "empty row": "[ui.sidebar.agents]\nrows = [[]]\n",
+        "gap only": "[ui.sidebar.agents]\nrow_gap = 1\n",
+        "per agent": '[ui.sidebar.agents.rows_by_agent]\nclaude = [["agent"]]\ncodex = [["tab"]]\n',
+        "own command": '[[keys.command]]\nkey = "prefix+alt+g"\ntype = "popup"\ncommand = "lazygit"\n',
+        "windows newlines": '[keys]\r\nprefix = "ctrl+a"\r\n',
+    }
+
+    def test_setup_is_valid_repeatable_and_reversible(self):
+        for name, before in self.CONFIGS.items():
+            with self.subTest(name):
+                _, bindings, moved, _ = resolve(homerow.parse_toml(before).get("keys", {}))
+                after = homerow.add_homerow(before, bindings, moved, "#7aa2f7")
+                parsed = homerow.parse_toml(after)
+                self.assertTrue(homerow.shows_label(after))
+                self.assertEqual(parsed["keys"]["detach"], "prefix+alt+q")
+                self.assertEqual(
+                    sum(c["command"].startswith(homerow.PLUGIN_ID) for c in parsed["keys"]["command"]), len(bindings)
+                )
+                for rows in parsed["ui"]["sidebar"]["agents"].get("rows_by_agent", {}).values():
+                    self.assertEqual(rows[0][0]["token"], "$homerow")
+                    self.assertEqual(rows[0][0]["fg"], "#7aa2f7")
+                self.assertEqual(homerow.remove_homerow(after), before)
+
+
+    def test_the_label_sits_next_to_the_state_icon(self):
+        after = homerow.add_homerow(self.CONFIGS["icon first"], [], {})
+        row = homerow.parse_toml(after)["ui"]["sidebar"]["agents"]["rows"][0]
+        self.assertEqual(row, ["state_icon", {"token": "$homerow", "bold": True}, "workspace"])
+
+
+class PlanTest(unittest.TestCase):
+    LAYOUT = {"agents": "12a", "tabs": "qw", "name_tabs": True, "tab_name_width": 12}
+
+    def plan(self, labels, records=None, agents=(), **layout):
+        tabs = [{"tab_id": f"w1:t{n}", "workspace_id": "w1", "label": label} for n, label in enumerate(labels, 1)]
+        panes = [{"pane_id": f"w1:p{n}", "tab_id": f"w1:t{n}", "cwd": f"/src/repo-{n}"} for n in range(1, len(tabs) + 1)]
+        snapshot = {"tabs": tabs, "panes": panes, "agents": list(agents)}
+        return homerow.plan(snapshot, {**self.LAYOUT, **layout}, records or {})
+
+    def test_unnamed_tabs_show_the_folder(self):
+        _, jumps, renames, _ = self.plan(["1", "logs", "3"])
+        self.assertEqual(renames, {"w1:t1": "q repo-1", "w1:t2": "w logs", "w1:t3": "repo-3"})
+        self.assertEqual(jumps, ["tab-w1 1 w1:t1", "tab-w1 2 w1:t2"])
+
+    def test_nothing_is_renamed_twice(self):
+        _, _, renames, records = self.plan(["1", "logs"])
+        _, _, again, _ = self.plan([renames["w1:t1"], renames["w1:t2"]], records)
+        self.assertEqual(again, {})
+
+    def test_agent_title_beats_the_folder_and_is_shortened(self):
+        def agent(title, kind="claude"):
+            return [{"pane_id": "w1:p1", "tab_id": "w1:t1", "agent": kind, "terminal_title_stripped": title}]
+
+        for title, kind, expected in (
+            ("Fix the flaky login test", "claude", "q Fix the fla…"),
+            ("Claude Code", "claude", "q repo-1"),
+            ("[ ! ] Action Required | Ship it | web", "codex", "q Ship it"),
+            ("ログイン画面の修正", "claude", "q ログイン画…"),
+        ):
+            with self.subTest(title):
+                self.assertEqual(self.plan(["1"], agents=agent(title, kind))[2]["w1:t1"], expected)
+
+    def test_names_can_stay_off(self):
+        _, _, renames, _ = self.plan(["1"], name_tabs=False)
+        self.assertEqual(renames, {"w1:t1": "q"})
+
+    def test_agents_beyond_the_last_key_get_no_label(self):
+        agents = [{"pane_id": f"w1:p{n}", "tab_id": "w1:t1"} for n in range(1, 5)]
+        tokens, _, _, _ = self.plan(["1"], agents=agents)
+        self.assertEqual(list(tokens.values()), ["[1]", "[2]", "[a]", None])
+
+
+class ManifestTest(unittest.TestCase):
+    def test_every_position_has_an_action(self):
+        manifest = homerow.parse_toml((Path(homerow.__file__).with_name("herdr-plugin.toml")).read_text())
+        actions = {action["id"] for action in manifest["actions"]}
+        wanted = {f"agent-{n}" for n in range(1, homerow.MAX_AGENTS + 1)}
+        wanted |= {f"tab-{n}" for n in range(1, homerow.MAX_TABS + 1)}
+        self.assertEqual(actions, wanted | {"setup", "uninstall"})
+        self.assertEqual(manifest["id"], homerow.PLUGIN_ID)
+
+
+if __name__ == "__main__":
+    unittest.main()
