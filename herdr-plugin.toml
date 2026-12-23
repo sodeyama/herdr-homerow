@@ -1,0 +1,291 @@
+id = "sodeyama.homerow"
+name = "homerow"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "One key for every agent and tab: letters in the sidebar and the tab bar, one keypress to jump"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["python3", "homerow.py", "sync"]
+
+[[actions]]
+id = "setup"
+title = "homerow: set up or refresh key bindings"
+command = ["python3", "homerow.py", "setup"]
+
+[[actions]]
+id = "uninstall"
+title = "homerow: remove key bindings and labels"
+command = ["python3", "homerow.py", "uninstall"]
+
+# Labels follow every change to the order or the names of agents and tabs.
+[[events]]
+on = "workspace.created"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "workspace.closed"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "workspace.moved"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "workspace.reordered"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "tab.created"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "tab.closed"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "tab.moved"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "tab.renamed"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "tab.focused"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "pane.created"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "pane.closed"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "pane.moved"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "pane.exited"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "pane.agent_detected"
+command = ["python3", "homerow.py", "sync"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["python3", "homerow.py", "sync"]
+
+# One action per position. setup decides which key runs which action.
+[[actions]]
+id = "agent-1"
+title = "Go to agent 1"
+command = ["sh", "hop.sh", "agent", "1"]
+
+[[actions]]
+id = "agent-2"
+title = "Go to agent 2"
+command = ["sh", "hop.sh", "agent", "2"]
+
+[[actions]]
+id = "agent-3"
+title = "Go to agent 3"
+command = ["sh", "hop.sh", "agent", "3"]
+
+[[actions]]
+id = "agent-4"
+title = "Go to agent 4"
+command = ["sh", "hop.sh", "agent", "4"]
+
+[[actions]]
+id = "agent-5"
+title = "Go to agent 5"
+command = ["sh", "hop.sh", "agent", "5"]
+
+[[actions]]
+id = "agent-6"
+title = "Go to agent 6"
+command = ["sh", "hop.sh", "agent", "6"]
+
+[[actions]]
+id = "agent-7"
+title = "Go to agent 7"
+command = ["sh", "hop.sh", "agent", "7"]
+
+[[actions]]
+id = "agent-8"
+title = "Go to agent 8"
+command = ["sh", "hop.sh", "agent", "8"]
+
+[[actions]]
+id = "agent-9"
+title = "Go to agent 9"
+command = ["sh", "hop.sh", "agent", "9"]
+
+[[actions]]
+id = "agent-10"
+title = "Go to agent 10"
+command = ["sh", "hop.sh", "agent", "10"]
+
+[[actions]]
+id = "agent-11"
+title = "Go to agent 11"
+command = ["sh", "hop.sh", "agent", "11"]
+
+[[actions]]
+id = "agent-12"
+title = "Go to agent 12"
+command = ["sh", "hop.sh", "agent", "12"]
+
+[[actions]]
+id = "agent-13"
+title = "Go to agent 13"
+command = ["sh", "hop.sh", "agent", "13"]
+
+[[actions]]
+id = "agent-14"
+title = "Go to agent 14"
+command = ["sh", "hop.sh", "agent", "14"]
+
+[[actions]]
+id = "agent-15"
+title = "Go to agent 15"
+command = ["sh", "hop.sh", "agent", "15"]
+
+[[actions]]
+id = "agent-16"
+title = "Go to agent 16"
+command = ["sh", "hop.sh", "agent", "16"]
+
+[[actions]]
+id = "agent-17"
+title = "Go to agent 17"
+command = ["sh", "hop.sh", "agent", "17"]
+
+[[actions]]
+id = "agent-18"
+title = "Go to agent 18"
+command = ["sh", "hop.sh", "agent", "18"]
+
+[[actions]]
+id = "agent-19"
+title = "Go to agent 19"
+command = ["sh", "hop.sh", "agent", "19"]
+
+[[actions]]
+id = "agent-20"
+title = "Go to agent 20"
+command = ["sh", "hop.sh", "agent", "20"]
+
+[[actions]]
+id = "agent-21"
+title = "Go to agent 21"
+command = ["sh", "hop.sh", "agent", "21"]
+
+[[actions]]
+id = "agent-22"
+title = "Go to agent 22"
+command = ["sh", "hop.sh", "agent", "22"]
+
+[[actions]]
+id = "agent-23"
+title = "Go to agent 23"
+command = ["sh", "hop.sh", "agent", "23"]
+
+[[actions]]
+id = "agent-24"
+title = "Go to agent 24"
+command = ["sh", "hop.sh", "agent", "24"]
+
+[[actions]]
+id = "agent-25"
+title = "Go to agent 25"
+command = ["sh", "hop.sh", "agent", "25"]
+
+[[actions]]
+id = "agent-26"
+title = "Go to agent 26"
+command = ["sh", "hop.sh", "agent", "26"]
+
+[[actions]]
+id = "agent-27"
+title = "Go to agent 27"
+command = ["sh", "hop.sh", "agent", "27"]
+
+[[actions]]
+id = "agent-28"
+title = "Go to agent 28"
+command = ["sh", "hop.sh", "agent", "28"]
+
+[[actions]]
+id = "agent-29"
+title = "Go to agent 29"
+command = ["sh", "hop.sh", "agent", "29"]
+
+[[actions]]
+id = "agent-30"
+title = "Go to agent 30"
+command = ["sh", "hop.sh", "agent", "30"]
+
+[[actions]]
+id = "tab-1"
+title = "Go to tab 1"
+command = ["sh", "hop.sh", "tab", "1"]
+
+[[actions]]
+id = "tab-2"
+title = "Go to tab 2"
+command = ["sh", "hop.sh", "tab", "2"]
+
+[[actions]]
+id = "tab-3"
+title = "Go to tab 3"
+command = ["sh", "hop.sh", "tab", "3"]
+
+[[actions]]
+id = "tab-4"
+title = "Go to tab 4"
+command = ["sh", "hop.sh", "tab", "4"]
+
+[[actions]]
+id = "tab-5"
+title = "Go to tab 5"
+command = ["sh", "hop.sh", "tab", "5"]
+
+[[actions]]
+id = "tab-6"
+title = "Go to tab 6"
+command = ["sh", "hop.sh", "tab", "6"]
+
+[[actions]]
+id = "tab-7"
+title = "Go to tab 7"
+command = ["sh", "hop.sh", "tab", "7"]
+
+[[actions]]
+id = "tab-8"
+title = "Go to tab 8"
+command = ["sh", "hop.sh", "tab", "8"]
+
+[[actions]]
+id = "tab-9"
+title = "Go to tab 9"
+command = ["sh", "hop.sh", "tab", "9"]
+
+[[actions]]
+id = "tab-10"
+title = "Go to tab 10"
+command = ["sh", "hop.sh", "tab", "10"]
+
+[[actions]]
+id = "tab-11"
+title = "Go to tab 11"
+command = ["sh", "hop.sh", "tab", "11"]
+
+[[actions]]
+id = "tab-12"
+title = "Go to tab 12"
+command = ["sh", "hop.sh", "tab", "12"]

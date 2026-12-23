@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+"""homerow: one key for every agent and tab in Herdr.
+
+  setup [--dry-run]   add the key bindings and the sidebar label to Herdr's config.toml
+  uninstall           take all of that out again and give tabs their names back
+  sync                relabel the sidebar and the tab bar (Herdr events run this)
+"""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unicodedata
+
+PLUGIN_ID = "sodeyama.homerow"
+TOKEN = re.compile(r', \{ token = "\$homerow"[^}]*\}|\{ token = "\$homerow"[^}]*\}(?:, )?')
+DEFAULT_ROWS = '[["state_icon", "machine", "workspace", "tab"], ["agent"]]'
+BLOCK_START = "# >>> homerow >>> (managed: rerun setup instead of editing)"
+BLOCK_END = "# <<< homerow <<<"
+BLOCK = re.compile(r"\n# >>> homerow >>>[^\n]*\n.*?# <<< homerow <<<", re.S)
+MAX_AGENTS = 30  # must match the actions declared in herdr-plugin.toml
+MAX_TABS = 12
+
+DEFAULT_CONFIG = """\
+# homerow settings. After editing, run:
+#   herdr plugin action invoke sodeyama.homerow.setup
+
+# Keys for agents, in sidebar order. All of them are pressed after the Herdr prefix.
+agents = "123456789asdfghjklzxvbnmp"
+
+# Keys for the tabs of the current workspace, left to right.
+tabs = "qwertyuio"
+
+# Give unnamed tabs a name: the agent's title, or the folder when there is no agent.
+name_tabs = true
+
+# Longest automatic tab name, in terminal cells.
+tab_name_width = 20
+
+# Color of the labels in the sidebar, like "#7aa2f7". Empty follows your theme.
+label_color = ""
+"""
+
+
+class HomerowError(Exception):
+    pass
+
+
+# --- paths -----------------------------------------------------------------
+
+
+def herdr_config_path():
+    override = os.environ.get("HERDR_CONFIG_PATH")
+    if override:
+        return Path(override)
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "herdr" / "config.toml"
+
+
+def plugin_config_dir():
+    inherited = os.environ.get("HERDR_PLUGIN_CONFIG_DIR")
+    if inherited and os.environ.get("HERDR_PLUGIN_ID") == PLUGIN_ID:
+        return Path(inherited)
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "herdr" / "plugins" / "config" / PLUGIN_ID
+
+
+def plugin_state_dir():
+    inherited = os.environ.get("HERDR_PLUGIN_STATE_DIR")
+    if inherited and os.environ.get("HERDR_PLUGIN_ID") == PLUGIN_ID:
+        return Path(inherited)
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(base) / "herdr" / "plugins" / PLUGIN_ID
+
+
+def session_path(suffix):
+    """State is per Herdr session: plugins are shared, tabs and agents are not."""
+    name = re.sub(r"[^A-Za-z0-9]", "_", os.environ.get("HERDR_SOCKET_PATH", "default"))
+    return plugin_state_dir() / (name + suffix)
+
+
+def write_atomic(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as stream:
+            stream.write(text)
+        if path.exists():
+            shutil.copymode(path, temporary)
+        os.replace(temporary, path)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+
+
+def read_json(path, fallback):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return fallback
+
+
+# --- Herdr -----------------------------------------------------------------
+
+
+def request(method, **params):
+    path = os.environ.get("HERDR_SOCKET_PATH")
+    if not path:
+        raise HomerowError("HERDR_SOCKET_PATH is not set; run this from inside Herdr")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(5)
+        connection.connect(path)
+        message = {"id": "homerow", "method": method, "params": params}
+        connection.sendall(json.dumps(message).encode() + b"\n")
+        with connection.makefile("rb") as stream:
+            reply = json.loads(stream.readline() or b"{}")
+    if "result" not in reply:
+        raise HomerowError(f"{method}: {reply.get('error', 'no reply from Herdr')}")
+    return reply["result"]
+
+
+def herdr(*args, **environment):
+    binary = os.environ.get("HERDR_BIN_PATH") or shutil.which("herdr")
+    if not binary:
+        raise HomerowError("herdr was not found on PATH")
+    return subprocess.run(
+        [binary, *args], env={**os.environ, **environment}, capture_output=True, text=True, timeout=20
+    )
+
+
+# --- labels ----------------------------------------------------------------
+
+
+def shorten(text, width):
+    def cells(character):
+        if unicodedata.combining(character):
+            return 0
+        return 2 if unicodedata.east_asian_width(character) in "WF" else 1
+
+    text = " ".join(text.split())
+    if sum(map(cells, text)) <= width:
+        return text
+    kept, used = "", 1  # one cell for the ellipsis
+    for character in text:
+        used += cells(character)
+        if used > width:
+            break
+        kept += character
+    return kept.rstrip() + "…"
+
+
+def agent_title(agent):
+    title = agent.get("terminal_title_stripped") or ""
+    if agent.get("agent") == "codex":  # "[ ! ] Action Required | title | project"
+        parts = [part for part in title.split(" | ") if not part.rstrip().endswith("Action Required")]
+        title = parts[0] if parts else ""
+    title = title.strip()
+    return "" if title.lower() in ("", "claude", "claude code", "codex") else title
+
+
+def automatic_name(tab_id, agents, panes, width):
+    for agent in agents:
+        if agent["tab_id"] == tab_id and agent_title(agent):
+            return shorten(agent_title(agent), width)
+    for pane in panes:
+        folder = Path(pane.get("foreground_cwd") or pane.get("cwd") or "").name
+        if pane["tab_id"] == tab_id and folder:
+            return shorten(folder, width)
+    return ""
+
+
+def own_name(label, position, record):
+    """The name the user gave a tab, without homerow's key. None means unnamed."""
+    if record:
+        if label == record["label"]:
+            return record["name"]
+        if record["key"] and label.startswith(record["key"] + " "):
+            label = label[len(record["key"]) + 1 :]
+    label = label.strip()
+    return None if not label or label == str(position) else label
+
+
+def plan(snapshot, layout, records):
+    """Pure part of sync: which labels to write, and where each key leads."""
+    agents, tabs, panes = snapshot["agents"], snapshot["tabs"], snapshot["panes"]
+    tokens, jumps, renames, new_records = {}, [], {}, {}
+    for position, agent in enumerate(agents, 1):
+        reachable = position <= len(layout["agents"])
+        tokens[agent["pane_id"]] = f"[{layout['agents'][position - 1]}]" if reachable else None
+        if reachable:
+            jumps.append(f"agent {position} {agent['pane_id']}")
+    positions = {}
+    for tab in tabs:
+        workspace = tab["workspace_id"]
+        position = positions[workspace] = positions.get(workspace, 0) + 1
+        key = layout["tabs"][position - 1] if position <= len(layout["tabs"]) else ""
+        name = own_name(tab["label"], position, records.get(tab["tab_id"]))
+        shown = name
+        if name is None and layout["name_tabs"]:
+            shown = automatic_name(tab["tab_id"], agents, panes, layout["tab_name_width"])
+        label = " ".join(filter(None, (key, shown))) or str(position)
+        new_records[tab["tab_id"]] = {"key": key, "name": name, "label": label}
+        if label != tab["label"]:
+            renames[tab["tab_id"]] = label
+        if key:
+            jumps.append(f"tab-{workspace} {position} {tab['tab_id']}")
+    return tokens, jumps, renames, new_records
+
+
+def sync_once():
+    layout = read_json(plugin_state_dir() / "layout.json", None)
+    if not layout:
+        return  # not set up yet: leave Herdr alone
+    snapshot = request("session.snapshot")["snapshot"]
+    records = read_json(session_path(".tabs.json"), {})
+    tokens, jumps, renames, new_records = plan(snapshot, layout, records)
+    # The map goes first, so a visible label never points at an old target.
+    write_atomic(session_path(".jumps"), "\n".join(jumps) + "\n")
+    write_atomic(session_path(".tabs.json"), json.dumps(new_records, ensure_ascii=False))
+    current = {pane["pane_id"]: pane.get("tokens", {}).get("homerow") for pane in snapshot["panes"]}
+    for pane_id, shown in current.items():
+        wanted = tokens.get(pane_id)
+        if shown != wanted:
+            attempt("pane.report_metadata", pane_id=pane_id, source=PLUGIN_ID, tokens={"homerow": wanted})
+    for tab_id, label in renames.items():
+        attempt("tab.rename", tab_id=tab_id, label=label)
+
+
+def attempt(method, **params):
+    try:
+        request(method, **params)
+    except HomerowError as error:  # the pane or tab closed in the meantime
+        print(error, file=sys.stderr)
+
+
+def sync():
+    """Run at most one sync at a time; events that arrive meanwhile cost one more pass."""
+    pending = session_path(".pending")
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.touch()
+    with open(session_path(".lock"), "w") as lock:
+        while pending.exists():
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            while pending.exists():
+                pending.unlink()
+                sync_once()
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+# --- config.toml -----------------------------------------------------------
+
+
+def parse_toml(text):
+    try:
+        import tomllib
+    except ImportError:  # Python 3.9 and 3.10
+        try:
+            import tomli as tomllib
+        except ImportError:
+            try:
+                from pip._vendor import tomli as tomllib
+            except ImportError:
+                raise HomerowError("setup needs Python 3.11+, or `pip install tomli`") from None
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise HomerowError(f"config is not valid TOML: {error}") from None
+
+
+def as_list(value):
+    return value if isinstance(value, list) else [value]
+
+
+def prefix_keys(value):
+    """Plain keys used by a binding: "prefix+q" -> q, "prefix+1..9" -> 1 to 9."""
+    keys = set()
+    for binding in as_list(value):
+        if isinstance(binding, str) and binding.startswith("prefix+"):
+            key = binding[len("prefix+") :]
+            keys.update("123456789" if key == "1..9" else [key])
+    return keys
+
+
+def default_bindings():
+    """Herdr's own defaults, read from the installed version instead of hard-coded."""
+    section = re.search(r"^\[keys\]\n(.*?)^\[", herdr("--default-config").stdout, re.S | re.M)
+    found = re.findall(r'^# (\w+) = "(prefix\+[^"]+)"', section.group(1), re.M) if section else []
+    return {name: binding for name, binding in found if name != "key"}
+
+
+def read_settings():
+    path = plugin_config_dir() / "config.toml"
+    if not path.exists():
+        write_atomic(path, DEFAULT_CONFIG)
+    settings = {**parse_toml(DEFAULT_CONFIG), **parse_toml(path.read_text(encoding="utf-8"))}
+    used = settings["agents"] + settings["tabs"]
+    if not re.fullmatch(r"[a-z0-9]*", used):
+        raise HomerowError(f"{path}: keys must be a-z or 0-9")
+    if len(set(used)) != len(used):
+        raise HomerowError(f"{path}: every key can be used only once")
+    if not re.fullmatch(r"(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})?", settings["label_color"]):
+        raise HomerowError(f"{path}: label_color must look like #7aa2f7")
+    if len(settings["agents"]) > MAX_AGENTS or len(settings["tabs"]) > MAX_TABS:
+        raise HomerowError(f"{path}: at most {MAX_AGENTS} agent keys and {MAX_TABS} tab keys")
+    return settings
+
+
+def resolve_layout(settings, keys, defaults):
+    """Decide who gets each key. The user's bindings win, then homerow, then Herdr's defaults."""
+    claimed = {}
+    for name, value in keys.items():
+        if name == "command":
+            for command in as_list(value):
+                claimed.update(dict.fromkeys(prefix_keys(command.get("key")), command.get("command", "")))
+        elif name not in ("prefix", "indexed"):
+            claimed.update(dict.fromkeys(prefix_keys(value), name))
+
+    layout, bindings, skipped = dict(settings), [], {}
+    for kind, native in (("agents", "focus_agent"), ("tabs", "switch_tab")):
+        kept = ""
+        for key in settings[kind]:
+            position = len(kept) + 1
+            if claimed.get(key) == native and key == str(position):
+                kept += key  # Herdr already jumps there with this key
+            elif key in claimed:
+                skipped[key] = claimed[key]
+            else:
+                kept += key
+                bindings.append((key, kind[:-1], position))
+        layout[kind] = kept
+
+    taken = {key for key, _, _ in bindings}
+    moved = {}
+    for name, binding in defaults.items():
+        if name not in keys and prefix_keys(binding) & taken:
+            target = binding.replace("prefix+", "prefix+alt+")
+            free = not prefix_keys(target) & set(claimed)
+            moved[name] = target if free else ""
+    return layout, bindings, moved, skipped
+
+
+def block(*lines):
+    return "\n" + "\n".join((BLOCK_START, *lines, BLOCK_END))
+
+
+def after_header(text, table):
+    match = re.search(rf"^[ \t]*\[[ \t]*{re.escape(table)}[ \t]*\][ \t]*(?:#[^\r\n]*)?(?=\r?$)", text, re.M)
+    return match.end() if match else None
+
+
+def add_token(text, start, token):
+    """Add the label to the array of rows that begins after `start`, next to the state icon."""
+    match = re.compile(r'\s*\[(?:\s|#[^\n]*\n)*\[(\s*"state_icon")?').match(text, start)
+    if not match:
+        return text
+    if match.group(1):
+        token = ", " + token
+    elif not re.compile(r"\s*\]").match(text, match.end()):
+        token += ", "
+    return text[: match.end()] + token + text[match.end() :]
+
+
+def remove_homerow(text):
+    return TOKEN.sub("", BLOCK.sub("", text))
+
+
+def add_homerow(text, bindings, moved, color=""):
+    token = '{ token = "$homerow", bold = true' + (f', fg = "{color}"' if color else "") + " }"
+    sidebar = parse_toml(text).get("ui", {}).get("sidebar", {}).get("agents", {})
+    footer = []
+
+    # Per-agent rows replace the default rows, so they need the label too.
+    start = after_header(text, "ui.sidebar.agents.rows_by_agent")
+    for name in sidebar.get("rows_by_agent", {}) if start is not None else ():
+        row = re.compile(rf'^[ \t]*"?{re.escape(name)}"?[ \t]*=', re.M).search(text, start)
+        text = add_token(text, row.end(), token) if row else text
+
+    start = after_header(text, "ui.sidebar.agents")
+    default_rows = "rows = " + add_token(DEFAULT_ROWS, 0, token)
+    if start is None:
+        footer += ["[ui.sidebar.agents]", default_rows]
+    elif "rows" in sidebar:
+        row = re.compile(r"^[ \t]*rows[ \t]*=", re.M).search(text, start)
+        text = add_token(text, row.end(), token) if row else text
+    else:
+        text = text[:start] + block(default_rows) + text[start:]
+
+    relocated = [f'{name} = "{binding}"' for name, binding in moved.items()]
+    start = after_header(text, "keys")
+    if start is None:
+        footer = ["[keys]", *relocated, *footer]
+    elif relocated:
+        text = text[:start] + block(*relocated) + text[start:]
+
+    for key, kind, position in bindings:
+        footer += [
+            "[[keys.command]]",
+            f'key = "prefix+{key}"',
+            'type = "plugin_action"',
+            f'command = "{PLUGIN_ID}.{kind}-{position}"',
+            f'description = "{kind} {position}"',
+        ]
+    if not footer:
+        return text
+    end = len(text) - text.endswith("\n")
+    return text[:end] + block(*footer) + text[end:]
+
+
+def diagnostics(text):
+    with tempfile.TemporaryDirectory(prefix="homerow-") as directory:
+        candidate = Path(directory) / "config.toml"
+        candidate.write_text(text, encoding="utf-8")
+        result = herdr("config", "check", HERDR_CONFIG_PATH=str(candidate))
+    return set((result.stdout + result.stderr).splitlines()) - {"config: ok", "config: issues found"}
+
+
+def shows_label(text):
+    rows = parse_toml(text)["ui"]["sidebar"]["agents"]["rows"]
+    return any(isinstance(item, dict) and item.get("token") == "$homerow" for row in rows for item in row)
+
+
+def read_config(path):
+    if not path.exists():
+        return ""
+    with open(path, encoding="utf-8", newline="") as stream:
+        return stream.read()
+
+
+def save_config(path, before, after):
+    if after == before:
+        return
+    path = path.resolve()  # keep dotfile symlinks
+    if path.exists():
+        shutil.copy2(path, path.with_name(path.name + ".homerow-backup"))
+    write_atomic(path, after)
+
+
+def find_server():
+    """Outside a pane, ask Herdr where its server listens. Returns False when none runs."""
+    if not os.environ.get("HERDR_SOCKET_PATH"):
+        status = json.loads(herdr("status", "server", "--json").stdout or "{}")
+        if not status.get("running"):
+            return False
+        os.environ["HERDR_SOCKET_PATH"] = status["socket"]
+    return True
+
+
+def setup(dry_run=False):
+    settings = read_settings()
+    path = herdr_config_path()
+    before = read_config(path)
+    clean = remove_homerow(before)
+    layout, bindings, moved, skipped = resolve_layout(
+        settings, parse_toml(clean).get("keys", {}), default_bindings()
+    )
+    after = add_homerow(clean, bindings, moved, settings["label_color"])
+    problems = sorted(diagnostics(after) - diagnostics(clean))
+    if problems or not shows_label(after):
+        details = "\n  ".join(problems or ["could not add $homerow to ui.sidebar.agents.rows"])
+        raise HomerowError(f"{path} was left unchanged:\n  {details}")
+
+    print(f"agents  {layout['agents']}\ntabs    {layout['tabs']}")
+    for name, binding in moved.items():
+        print(f"moved   {name} -> {binding or '(unbound)'}")
+    for key, owner in skipped.items():
+        print(f"kept    prefix+{key} stays on your own binding: {owner}")
+    if dry_run:
+        return
+    save_config(path, before, after)
+    write_atomic(plugin_state_dir() / "layout.json", json.dumps(layout))
+    print(f"wrote   {path}")
+    if find_server():
+        request("server.reload_config")
+        sync()
+        notify("homerow is on", f"prefix + {layout['agents']} for agents, prefix + {layout['tabs']} for tabs")
+    else:
+        print("Herdr is not running; labels appear the next time it starts")
+
+
+def uninstall():
+    layout = plugin_state_dir() / "layout.json"
+    if layout.exists():
+        layout.unlink()  # from here on, events no longer relabel anything
+    path = herdr_config_path()
+    before = read_config(path)
+    save_config(path, before, remove_homerow(before))
+    print(f"cleaned {path}")
+    if find_server():
+        restore_labels()
+        request("server.reload_config")
+        notify("homerow is off", "Your key bindings and tab names are back")
+
+
+def notify(title, body):
+    attempt("notification.show", title=title, body=body)
+
+
+def restore_labels():
+    """Give every tab its own name back and clear the sidebar labels."""
+    records = read_json(session_path(".tabs.json"), {})
+    snapshot = request("session.snapshot")["snapshot"]
+    positions = {}
+    for tab in snapshot["tabs"]:
+        position = positions[tab["workspace_id"]] = positions.get(tab["workspace_id"], 0) + 1
+        name = own_name(tab["label"], position, records.get(tab["tab_id"])) or str(position)
+        if tab["tab_id"] in records and name != tab["label"]:
+            attempt("tab.rename", tab_id=tab["tab_id"], label=name)
+    for pane in snapshot["panes"]:
+        if "homerow" in pane.get("tokens", {}):
+            attempt("pane.report_metadata", pane_id=pane["pane_id"], source=PLUGIN_ID, tokens={"homerow": None})
+    for suffix in (".tabs.json", ".jumps", ".pending", ".lock"):
+        if session_path(suffix).exists():
+            session_path(suffix).unlink()
+
+
+def main(arguments):
+    commands = {
+        ("setup",): setup,
+        ("setup", "--dry-run"): lambda: setup(dry_run=True),
+        ("uninstall",): uninstall,
+        ("sync",): sync,
+    }
+    command = commands.get(tuple(arguments))
+    if not command:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    try:
+        command()
+    except (HomerowError, OSError) as error:
+        print(f"homerow: {error}", file=sys.stderr)
+        if arguments[0] == "setup" and os.environ.get("HERDR_PLUGIN_ACTION_ID"):
+            notify("homerow setup failed", str(error))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
