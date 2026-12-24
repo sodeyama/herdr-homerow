@@ -31,6 +31,7 @@ BLOCK = re.compile(r"\n# >>> homerow >>>[^\n]*\n.*?# <<< homerow <<<", re.S)
 MAX_AGENTS = 30  # must match the actions declared in herdr-plugin.toml
 MAX_TABS = 12
 SINGLE_KEYS = {"waiting": "next-waiting", "help": "help"}  # setting -> action
+SWITCH_LAYOUT = "switch_ascii_input_source_in_prefix"  # Herdr's own setting, under [experimental]
 
 DEFAULT_CONFIG = """\
 # homerow settings. After editing, run:
@@ -57,6 +58,11 @@ tab_name_width = 20
 
 # Color of the labels in the sidebar, like "#7aa2f7". Empty follows your theme.
 label_color = ""
+
+# macOS: make the keys work while a Japanese, Chinese or Korean input method is on. Setup then
+# lets Herdr switch to a plain keyboard layout after the prefix, and adds that layout to your
+# input sources if it is missing.
+ime = false
 """
 
 
@@ -306,6 +312,45 @@ def sync():
             fcntl.flock(lock, fcntl.LOCK_UN)
 
 
+# --- input method ----------------------------------------------------------
+
+
+def ascii_layout():
+    """The macOS keyboard layout Herdr switches to after the prefix, as (name, enabled, enable).
+
+    macOS refuses to switch to a layout that is not among the user's input sources, which is
+    common with a Japanese input method, and Herdr then silently stays on the input method.
+    """
+    import ctypes
+
+    def framework(name):
+        return ctypes.CDLL(f"/System/Library/Frameworks/{name}.framework/{name}")
+
+    carbon, foundation, pointer = framework("Carbon"), framework("CoreFoundation"), ctypes.c_void_p
+    carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource.restype = pointer
+    carbon.TISGetInputSourceProperty.restype = pointer
+    carbon.TISGetInputSourceProperty.argtypes = [pointer, pointer]
+    carbon.TISEnableInputSource.argtypes = [pointer]
+    foundation.CFBooleanGetValue.argtypes = [pointer]
+    foundation.CFStringGetCString.argtypes = [pointer, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+    source = carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+    if not source:
+        raise HomerowError("macOS has no plain keyboard layout to switch to")
+
+    def value(name):
+        return carbon.TISGetInputSourceProperty(source, pointer.in_dll(carbon, name))
+
+    def enable():
+        status = carbon.TISEnableInputSource(source)
+        if status:
+            raise HomerowError(f"macOS did not add the {name} keyboard layout (error {status})")
+
+    buffer, utf8 = ctypes.create_string_buffer(256), 0x08000100
+    foundation.CFStringGetCString(value("kTISPropertyLocalizedName"), buffer, len(buffer), utf8)
+    name = buffer.value.decode()
+    return name, bool(foundation.CFBooleanGetValue(value("kTISPropertyInputSourceIsEnabled"))), enable
+
+
 # --- config.toml -----------------------------------------------------------
 
 
@@ -434,10 +479,18 @@ def remove_homerow(text):
     return TOKEN.sub("", BLOCK.sub("", text))
 
 
-def add_homerow(text, bindings, moved, color=""):
+def add_homerow(text, bindings, moved, color="", ime=False):
     token = '{ token = "$homerow", bold = true' + (f', fg = "{color}"' if color else "") + " }"
-    sidebar = parse_toml(text).get("ui", {}).get("sidebar", {}).get("agents", {})
+    config = parse_toml(text)
+    sidebar = config.get("ui", {}).get("sidebar", {}).get("agents", {})
     footer = []
+
+    if ime and SWITCH_LAYOUT not in config.get("experimental", {}):
+        start = after_header(text, "experimental")
+        if start is None:
+            footer += ["[experimental]", f"{SWITCH_LAYOUT} = true"]
+        else:
+            text = text[:start] + block(f"{SWITCH_LAYOUT} = true") + text[start:]
 
     # Per-agent rows replace the default rows, so they need the label too.
     start = after_header(text, "ui.sidebar.agents.rows_by_agent")
@@ -523,7 +576,8 @@ def setup(dry_run=False):
     layout, bindings, moved, skipped = resolve_layout(
         settings, parse_toml(clean).get("keys", {}), default_bindings()
     )
-    after = add_homerow(clean, bindings, moved, settings["label_color"])
+    ime = settings["ime"] and sys.platform == "darwin"
+    after = add_homerow(clean, bindings, moved, settings["label_color"], ime)
     problems = sorted(diagnostics(after) - diagnostics(clean))
     if problems or not shows_label(after):
         details = "\n  ".join(problems or ["could not add $homerow to ui.sidebar.agents.rows"])
@@ -534,8 +588,18 @@ def setup(dry_run=False):
         print(f"moved   {name} -> {binding or '(unbound)'}")
     for key, owner in skipped.items():
         print(f"kept    prefix+{key} stays on your own binding: {owner}")
+    enable_layout = None
+    if ime and not parse_toml(after)["experimental"][SWITCH_LAYOUT]:
+        print(f"kept    {SWITCH_LAYOUT} = false in your Herdr config, so ime has no effect")
+    elif ime:
+        name, enabled, enable = ascii_layout()
+        if not enabled:
+            print(f"adding  the {name} keyboard layout to your macOS input sources")
+            enable_layout = enable
     if dry_run:
         return
+    if enable_layout:
+        enable_layout()
     save_config(path, before, after)
     write_atomic(plugin_state_dir() / "layout.json", json.dumps(layout))
     print(f"wrote   {path}")

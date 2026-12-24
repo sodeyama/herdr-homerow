@@ -1,8 +1,12 @@
 """Fast tests for the parts that never talk to Herdr."""
 
+import contextlib
+import io
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import homerow
@@ -82,16 +86,18 @@ class ConfigTest(unittest.TestCase):
         "per agent": '[ui.sidebar.agents.rows_by_agent]\nclaude = [["agent"]]\ncodex = [["tab"]]\n',
         "own command": '[[keys.command]]\nkey = "prefix+alt+g"\ntype = "popup"\ncommand = "lazygit"\n',
         "windows newlines": '[keys]\r\nprefix = "ctrl+a"\r\n',
+        "experimental": "[experimental]\npane_history = true\n",
     }
 
     def test_setup_is_valid_repeatable_and_reversible(self):
         for name, before in self.CONFIGS.items():
             with self.subTest(name):
                 _, bindings, moved, _ = resolve(homerow.parse_toml(before).get("keys", {}))
-                after = homerow.add_homerow(before, bindings, moved, "#7aa2f7")
+                after = homerow.add_homerow(before, bindings, moved, "#7aa2f7", ime=True)
                 parsed = homerow.parse_toml(after)
                 self.assertTrue(homerow.shows_label(after))
                 self.assertEqual(parsed["keys"]["detach"], "prefix+alt+q")
+                self.assertTrue(parsed["experimental"][homerow.SWITCH_LAYOUT])
                 self.assertEqual(
                     sum(c["command"].startswith(homerow.PLUGIN_ID) for c in parsed["keys"]["command"]), len(bindings)
                 )
@@ -100,11 +106,59 @@ class ConfigTest(unittest.TestCase):
                     self.assertEqual(rows[0][0]["fg"], "#7aa2f7")
                 self.assertEqual(homerow.remove_homerow(after), before)
 
+    def test_the_input_method_setting_is_opt_in_and_yours_wins(self):
+        self.assertNotIn(homerow.SWITCH_LAYOUT, homerow.add_homerow("", [], {}))
+        for own in ("true", "false"):
+            before = f"[experimental]\n{homerow.SWITCH_LAYOUT} = {own}\n"
+            after = homerow.add_homerow(before, [], {}, ime=True)
+            self.assertEqual(after.count(homerow.SWITCH_LAYOUT), 1)
+            self.assertIn(before, after)
 
     def test_the_label_sits_next_to_the_state_icon(self):
         after = homerow.add_homerow(self.CONFIGS["icon first"], [], {})
         row = homerow.parse_toml(after)["ui"]["sidebar"]["agents"]["rows"][0]
         self.assertEqual(row, ["state_icon", {"token": "$homerow", "bold": True}, "workspace"])
+
+
+class InputMethodTest(unittest.TestCase):
+    def run_setup(self, enabled, config="", ime=True, platform="darwin", **options):
+        """Run setup with a fake macOS; the tests must not touch the real input sources."""
+        enable = mock.Mock()
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()) as output:
+            path = Path(directory) / "config.toml"
+            path.write_text(config)
+            fakes = {
+                "read_settings": lambda: {**SETTINGS, "ime": ime},
+                "default_bindings": lambda: DEFAULTS,
+                "diagnostics": lambda text: set(),
+                "herdr_config_path": lambda: path,
+                "plugin_state_dir": lambda: Path(directory),
+                "find_server": lambda: False,
+                "ascii_layout": lambda: ("ABC", enabled, enable),
+            }
+            with mock.patch.multiple(homerow, **fakes), mock.patch.object(sys, "platform", platform):
+                homerow.setup(**options)
+            return enable.called, homerow.SWITCH_LAYOUT in path.read_text(), output.getvalue()
+
+    def test_a_missing_layout_is_added(self):
+        added, switched, output = self.run_setup(enabled=False)
+        self.assertTrue(added and switched)
+        self.assertIn("ABC", output)
+
+    def test_a_dry_run_only_announces_it(self):
+        added, switched, output = self.run_setup(enabled=False, dry_run=True)
+        self.assertFalse(added or switched)
+        self.assertIn("ABC", output)
+
+    def test_input_sources_are_left_alone_when_nothing_is_missing(self):
+        self.assertEqual(self.run_setup(enabled=True)[:2], (False, True))
+        self.assertEqual(self.run_setup(enabled=False, ime=False)[:2], (False, False))
+        self.assertEqual(self.run_setup(enabled=False, platform="linux")[:2], (False, False))
+
+    def test_your_own_false_wins(self):
+        added, _, output = self.run_setup(enabled=False, config=f"[experimental]\n{homerow.SWITCH_LAYOUT} = false\n")
+        self.assertFalse(added)
+        self.assertIn("no effect", output)
 
 
 class PlanTest(unittest.TestCase):
