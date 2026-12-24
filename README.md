@@ -1,5 +1,7 @@
 <div align="center">
 
+**English** | [日本語](README.ja.md)
+
 <img src="assets/logo.svg" alt="homerow" width="470">
 
 **One key for every agent and every tab in [Herdr](https://herdr.dev).**
@@ -23,7 +25,7 @@ homerow writes the key next to each one: `[a]` in the sidebar, `q` in the tab ba
 - **Up to 25 agents and 9 tabs**, each one key after the prefix
 - **Space goes to whoever is waiting for you**: agents with a question first, then finished ones
 - **Labels stay correct** when you open, close, move or rename things
-- **Unnamed tabs get a name**: the agent's title, or the folder
+- **Unnamed tabs get a name**: the agent's title, or the folder. Worktrees show only what tells them apart: `fix-login`, not `my-long-repository-n…`
 - **Your own key bindings win.** homerow only takes keys you haven't assigned, and uninstalling restores your config
 - **Works with stock Herdr.** No fork, no patch, no background process
 
@@ -177,6 +179,7 @@ Everything goes through Herdr's public plugin API.
 ## Good to know
 
 - **Tab labels are real tab names.** Herdr has no other way for a plugin to write in the tab bar, so `logs` becomes `w logs`, and scripts that look up tabs by name will see that. Uninstalling restores your names. Tabs you never named keep their number as a fixed name.
+- **Titles that say nothing are skipped.** A branched Claude Code session keeps an old prompt as its title, and some agents show their command line. Such tabs get the folder's name.
 - **Don't combine it with another plugin that renames tabs.** They will overwrite each other. To leave tab names alone, set `tabs = ""` and `name_tabs = false`; agents keep their keys.
 - **Labels follow the sidebar's "spaces" order.** With `agent_panel_sort = "priority"`, the rows move around but each agent keeps its key.
 - **One machine at a time.** Agents on machines connected over SSH are not labeled by your local homerow.
