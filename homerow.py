@@ -665,10 +665,14 @@ def restore_labels():
 
 
 def help_lines(layout, keys, columns):
-    """One screen with homerow's keys and everything else the config binds."""
+    """One screen with homerow's keys and what else the config binds, except to Alt.
+
+    Those are mostly the defaults that homerow moved out of the way. Herdr's own overview has them.
+    """
 
     def shown(value):
         bindings = [binding for binding in as_list(value) if isinstance(binding, str) and binding]
+        bindings = [binding for binding in bindings if "alt+" not in binding]
         return ", ".join(b[len("prefix+") :] if b.startswith("prefix+") else f"{b} (no prefix)" for b in bindings)
 
     lines = [f"Press {keys.get('prefix', 'ctrl+b')}, then:", ""]

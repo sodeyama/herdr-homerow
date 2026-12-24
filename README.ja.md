@@ -89,7 +89,7 @@ herdr plugin uninstall sodeyama.homerow
 
 `space` は、あなたを待っている次のエージェントへ移動します。もう一度押すと、その次へ進みます。質問があるエージェントが先で、見ていない間に終わったものがその次です。ほかに待っているものがなければ、その場に残ります。
 
-`/` は、ここにあるキーと、設定してあるほかのショートカットをまとめて表示します。シェルからは `herdr plugin action invoke sodeyama.homerow.help` で同じ画面が開きます。
+`/` は、ここにあるキーと、設定してあるほかのショートカットをまとめて表示します。Alt を使うものは省くので、`prefix` `?` で見てください。シェルからは `herdr plugin action invoke sodeyama.homerow.help` で同じ画面が開きます。
 
 ### Herdr のもとのショートカット
 

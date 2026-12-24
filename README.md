@@ -89,7 +89,7 @@ All of them come after your Herdr prefix, which is `ctrl+b` unless you changed i
 
 `space` takes you to the next agent that needs you. Press it again for the one after that. Agents with a question come first, then the ones that finished while you were elsewhere. When nobody else is waiting, you stay where you are.
 
-`/` shows all of this in a popup, together with every other shortcut your config sets. From a shell, `herdr plugin action invoke sodeyama.homerow.help` opens the same popup.
+`/` shows all of this in a popup, together with the other shortcuts your config sets. It leaves out those with Alt, which `prefix` `?` lists. From a shell, `herdr plugin action invoke sodeyama.homerow.help` opens the same popup.
 
 ### What happens to Herdr's own shortcuts
 

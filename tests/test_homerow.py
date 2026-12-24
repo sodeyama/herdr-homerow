@@ -271,8 +271,10 @@ class HelpTest(unittest.TestCase):
         "rename_tab": "",
         "command": [
             {"key": "prefix+a", "command": "sodeyama.homerow.agent-10", "description": "agent 10"},
-            {"key": "prefix+alt+g", "command": "lazygit"},
+            {"key": "prefix+f5", "command": "lazygit"},
+            {"key": "prefix+alt+t", "command": "htop"},
         ],
+        "settings": "prefix+alt+s",
     }
 
     def lines(self, columns=90, **layout):
@@ -280,9 +282,9 @@ class HelpTest(unittest.TestCase):
 
     def test_it_lists_homerow_and_your_own_bindings(self):
         text = "\n".join(self.lines())
-        for part in ("Press ctrl+a", "1 2 a", "q w", "space", "alt+q, shift+q", "ctrl+z (no prefix)", "lazygit"):
+        for part in ("Press ctrl+a", "1 2 a", "q w", "space", "  shift+q ", "ctrl+z (no prefix)", "lazygit"):
             self.assertIn(part, text)
-        for part in ("agent 10", "rename tab"):
+        for part in ("agent 10", "rename tab", "alt+", "settings", "htop"):
             self.assertNotIn(part, text)
 
     def test_keys_that_are_off_are_left_out(self):
