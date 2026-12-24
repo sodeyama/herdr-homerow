@@ -187,11 +187,30 @@ class PlanTest(unittest.TestCase):
         for title, kind, expected in (
             ("Fix the flaky login test", "claude", "q Fix the fla…"),
             ("Claude Code", "claude", "q repo-1"),
+            ("yes, delete it (Branch)", "claude", "q repo-1"),
+            ("agy --conversation 20e0e8ac", "agy", "q repo-1"),
             ("[ ! ] Action Required | Ship it | web", "codex", "q Ship it"),
             ("ログイン画面の修正", "claude", "q ログイン画…"),
         ):
             with self.subTest(title):
                 self.assertEqual(self.plan(["1"], agents=agent(title, kind))[2]["w1:t1"], expected)
+
+    def test_worktrees_show_what_tells_them_apart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, pointer, expected in (
+                ("api-fix-login", "gitdir: /src/api/.git/worktrees/api-fix-login\n", "fix-login"),
+                ("fix-login", "gitdir: /src/api/.git/worktrees/fix-login\n", "fix-login"),
+                ("api-docs", "gitdir: ../.git/modules/api-docs\n", "api-docs"),
+                ("plain", None, "plain"),
+            ):
+                with self.subTest(name):
+                    folder = Path(directory, name)
+                    folder.mkdir()
+                    if pointer:
+                        (folder / ".git").write_text(pointer)
+                    self.assertEqual(homerow.folder_name(str(folder)), expected)
+            (Path(directory, "main") / ".git").mkdir(parents=True)
+            self.assertEqual(homerow.folder_name(directory + "/main"), "main")
 
     def test_names_can_stay_off(self):
         _, _, renames, _ = self.plan(["1"], name_tabs=False)

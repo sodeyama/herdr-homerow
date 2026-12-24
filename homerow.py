@@ -183,7 +183,21 @@ def agent_title(agent):
         parts = [part for part in title.split(" | ") if not part.rstrip().endswith("Action Required")]
         title = parts[0] if parts else ""
     title = title.strip()
-    return "" if title.lower() in ("", "claude", "claude code", "codex") else title
+    # The title of a branched Claude session is an old prompt, and some agents show their command line.
+    vague = title.endswith("(Branch)") or title.startswith(f"{agent.get('agent')} -")
+    return "" if vague or title.lower() in ("", "claude", "claude code", "codex") else title
+
+
+def folder_name(path):
+    """The folder, without the repository's name in front when it is a worktree like "api-fix-login"."""
+    folder = Path(path)
+    try:
+        pointer = (folder / ".git").read_text(encoding="utf-8")  # a file only in worktrees
+    except (OSError, ValueError):
+        return folder.name
+    repository = re.search(r"([^/]+)/\.git/worktrees/", pointer)
+    prefix = repository.group(1) + "-" if repository else ""
+    return folder.name[len(prefix) :] if folder.name.startswith(prefix) else folder.name
 
 
 def automatic_name(tab_id, agents, panes, width):
@@ -191,7 +205,7 @@ def automatic_name(tab_id, agents, panes, width):
         if agent["tab_id"] == tab_id and agent_title(agent):
             return shorten(agent_title(agent), width)
     for pane in panes:
-        folder = Path(pane.get("foreground_cwd") or pane.get("cwd") or "").name
+        folder = folder_name(pane.get("foreground_cwd") or pane.get("cwd") or "")
         if pane["tab_id"] == tab_id and folder:
             return shorten(folder, width)
     return ""
