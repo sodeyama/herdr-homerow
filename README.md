@@ -131,6 +131,9 @@ tab_name_width = 20
 
 # Color of the labels in the sidebar. Empty follows your theme.
 label_color = "#e0af68"
+
+# macOS: make the keys work while a Japanese, Chinese or Korean input method is on.
+ime = false
 ```
 
 Run setup again after editing.
@@ -147,6 +150,14 @@ agents = "123456789asdfg"
 agents = "123456789adfimtuy"
 tabs = ""
 ```
+
+### Japanese, Chinese and Korean input on macOS
+
+With an input method on, the key after the prefix goes to the input method instead of Herdr, so nothing happens. Set `ime = true` and run setup again to fix that.
+
+Herdr can switch to a plain keyboard layout after the prefix and back afterwards, but only to a layout that is in your macOS input sources. With only a Japanese input method there, the switch fails without a message. Setup turns on Herdr's `switch_ascii_input_source_in_prefix` and adds the missing layout, usually ABC, for you.
+
+The layout stays in your input sources after uninstalling. You can remove it in System Settings > Keyboard > Input Sources.
 
 ## How it works
 
