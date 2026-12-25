@@ -127,4 +127,14 @@ class Sandbox:
         self.run("plugin", "link", str(ROOT))
 
     def action(self, name):
-        self.run("plugin", "action", "invoke", f"sodeyama.homerow.{name}")
+        """Herdr runs 32 plugin commands at a time; a dozen new workspaces can fill that on a slow machine."""
+        result = None
+
+        def accepted():
+            nonlocal result
+            result = self.run("plugin", "action", "invoke", f"sodeyama.homerow.{name}", check=False)
+            return "plugin_command_limit_reached" not in result.stdout + result.stderr
+
+        self.wait(accepted, 20)
+        if result.returncode:
+            raise AssertionError(f"{name}: {result.stdout}{result.stderr}")
