@@ -5,15 +5,20 @@
   uninstall           take all of that out again and give tabs their names back
   sync                relabel the sidebar and the tab bar (Herdr events run this)
   next                focus the next agent that is waiting for you
+  move STEP           step through agents and tabs until esc (runs in a popup)
   help                show which key does what
 """
 
+import contextlib
 import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import select
+import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -31,6 +36,7 @@ BLOCK = re.compile(r"\n# >>> homerow >>>[^\n]*\n.*?# <<< homerow <<<", re.S)
 MAX_AGENTS = 30  # must match the actions declared in herdr-plugin.toml
 MAX_TABS = 12
 SINGLE_KEYS = {"waiting": "next-waiting", "help": "help"}  # setting -> action
+MOVES = ("previous-tab", "next-agent", "previous-agent", "next-tab")  # the `move` keys, in order
 SWITCH_LAYOUT = "switch_ascii_input_source_in_prefix"  # Herdr's own setting, under [experimental]
 
 DEFAULT_CONFIG = """\
@@ -38,10 +44,14 @@ DEFAULT_CONFIG = """\
 #   herdr plugin action invoke sodeyama.homerow.setup
 
 # Keys for agents, in sidebar order. All of them are pressed after the Herdr prefix.
-agents = "123456789asdfghjklzxvbnmp"
+agents = "123456789asdfgzxvbnmp"
 
 # Keys for the tabs of the current workspace, left to right.
 tabs = "qwertyuio"
+
+# Keys to step through what is open: previous tab, next agent, previous agent, next tab. The first
+# one starts it, then they work without the prefix until esc. Empty turns it off.
+move = "hjkl"
 
 # Key for the next agent that waits for you: first those with a question, then those that
 # finished. Empty turns it off.
@@ -101,6 +111,20 @@ def session_path(suffix):
     """State is per Herdr session: plugins are shared, tabs and agents are not."""
     name = re.sub(r"[^A-Za-z0-9]", "_", os.environ.get("HERDR_SOCKET_PATH", "default"))
     return plugin_state_dir() / (name + suffix)
+
+
+def stable_script():
+    """A link to this file for Herdr's config, because a plugin update moves the file itself."""
+    return plugin_state_dir() / "homerow.py"
+
+
+def refresh_link():
+    link, target = stable_script(), os.path.realpath(__file__)
+    if os.path.realpath(link) != target:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        temporary = link.with_name(f"{link.name}.{os.getpid()}")
+        os.symlink(target, temporary)
+        os.replace(temporary, link)
 
 
 def write_atomic(path, text):
@@ -253,6 +277,7 @@ def sync_once():
     layout = read_json(plugin_state_dir() / "layout.json", None)
     if not layout:
         return  # not set up yet: leave Herdr alone
+    refresh_link()
     snapshot = request("session.snapshot")["snapshot"]
     records = read_json(session_path(".tabs.json"), {})
     tokens, jumps, renames, new_records = plan(snapshot, layout, records)
@@ -329,6 +354,50 @@ def sync():
 # --- input method ----------------------------------------------------------
 
 
+def macos_frameworks():
+    """Carbon, which knows the input sources, and CoreFoundation, which reads its answers."""
+    import ctypes
+
+    def framework(name):
+        return ctypes.CDLL(f"/System/Library/Frameworks/{name}.framework/{name}")
+
+    carbon, foundation, pointer = framework("Carbon"), framework("CoreFoundation"), ctypes.c_void_p
+    carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource.restype = pointer
+    carbon.TISCopyCurrentKeyboardInputSource.restype = pointer
+    carbon.TISGetInputSourceProperty.restype = pointer
+    carbon.TISGetInputSourceProperty.argtypes = [pointer, pointer]
+    carbon.TISEnableInputSource.argtypes = [pointer]
+    carbon.TISSelectInputSource.argtypes = [pointer]
+    foundation.CFBooleanGetValue.argtypes = [pointer]
+    foundation.CFEqual.argtypes = [pointer, pointer]
+    foundation.CFEqual.restype = ctypes.c_ubyte
+    return carbon, foundation
+
+
+@contextlib.contextmanager
+def plain_typing(wanted):
+    """Keep an input method from swallowing keys. Herdr does this for one key after the prefix only."""
+    if not wanted or sys.platform != "darwin":
+        yield
+        return
+    import ctypes
+
+    carbon, foundation = macos_frameworks()
+    source_id = ctypes.c_void_p.in_dll(carbon, "kTISPropertyInputSourceID")
+    before = carbon.TISCopyCurrentKeyboardInputSource()
+    plain = carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
+    if not before or not plain or foundation.CFEqual(
+        carbon.TISGetInputSourceProperty(before, source_id), carbon.TISGetInputSourceProperty(plain, source_id)
+    ):
+        yield
+        return
+    carbon.TISSelectInputSource(plain)
+    try:
+        yield
+    finally:
+        carbon.TISSelectInputSource(before)
+
+
 def ascii_layout():
     """The macOS keyboard layout Herdr switches to after the prefix, as (name, enabled, enable).
 
@@ -337,15 +406,8 @@ def ascii_layout():
     """
     import ctypes
 
-    def framework(name):
-        return ctypes.CDLL(f"/System/Library/Frameworks/{name}.framework/{name}")
-
-    carbon, foundation, pointer = framework("Carbon"), framework("CoreFoundation"), ctypes.c_void_p
-    carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource.restype = pointer
-    carbon.TISGetInputSourceProperty.restype = pointer
-    carbon.TISGetInputSourceProperty.argtypes = [pointer, pointer]
-    carbon.TISEnableInputSource.argtypes = [pointer]
-    foundation.CFBooleanGetValue.argtypes = [pointer]
+    pointer = ctypes.c_void_p
+    carbon, foundation = macos_frameworks()
     foundation.CFStringGetCString.argtypes = [pointer, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
     source = carbon.TISCopyCurrentASCIICapableKeyboardLayoutInputSource()
     if not source:
@@ -410,8 +472,11 @@ def read_settings():
     path = plugin_config_dir() / "config.toml"
     if not path.exists():
         write_atomic(path, DEFAULT_CONFIG)
-    settings = {**parse_toml(DEFAULT_CONFIG), **parse_toml(path.read_text(encoding="utf-8"))}
-    used = settings["agents"] + settings["tabs"]
+    # A config from before the move keys may have h, j, k and l set aside for something else.
+    settings = {**parse_toml(DEFAULT_CONFIG), "move": "", **parse_toml(path.read_text(encoding="utf-8"))}
+    used = settings["agents"] + settings["tabs"] + settings["move"]
+    if len(settings["move"]) not in (0, len(MOVES)) or "q" in settings["move"]:
+        raise HomerowError(f"{path}: move must be four keys other than q, or empty")
     if not re.fullmatch(r"[a-z0-9]*", used):
         raise HomerowError(f"{path}: keys must be a-z or 0-9")
     if len(set(used)) != len(used):
@@ -457,6 +522,12 @@ def resolve_layout(settings, keys, defaults):
             layout[name] = ""
         elif key:
             bindings.append((key, action))
+    owned = {key: claimed[key] for key in settings["move"] if key in claimed}
+    if owned:  # half of the keys would be of little use
+        skipped.update(owned)
+        layout["move"] = ""
+    else:
+        bindings += [(key, f"move-{move}") for key, move in zip(settings["move"], MOVES)]
 
     taken = {key for key, _ in bindings}
     moved = {}
@@ -530,11 +601,17 @@ def add_homerow(text, bindings, moved, color="", ime=False):
         text = text[:start] + block(*relocated) + text[start:]
 
     for key, action in bindings:
+        run = ['type = "plugin_action"', f'command = "{PLUGIN_ID}.{action}"']
+        if action.startswith("move-"):
+            # Herdr holds back what you type while a popup of this type opens. It would reach the
+            # agent if an action opened the popup.
+            command = f"exec python3 {shlex.quote(str(stable_script()))} move {action[len('move-'):]}"
+            size = ['width = "100%"', 'height = "100%"']
+            run = ['type = "popup"', f"command = {json.dumps(command, ensure_ascii=False)}", *size]
         footer += [
             "[[keys.command]]",
             f'key = "prefix+{key}"',
-            'type = "plugin_action"',
-            f'command = "{PLUGIN_ID}.{action}"',
+            *run,
             f'description = "{"homerow keys" if action == "help" else action.replace("-", " ")}"',
         ]
     if not footer:
@@ -597,7 +674,8 @@ def setup(dry_run=False):
         details = "\n  ".join(problems or ["could not add $homerow to ui.sidebar.agents.rows"])
         raise HomerowError(f"{path} was left unchanged:\n  {details}")
 
-    print(f"agents  {layout['agents']}\ntabs    {layout['tabs']}\nwaiting {layout['waiting']}\nhelp    {layout['help']}")
+    for name in ("agents", "tabs", "move", *SINGLE_KEYS):
+        print(f"{name:7} {layout[name]}")
     for name, binding in moved.items():
         print(f"moved   {name} -> {binding or '(unbound)'}")
     for key, owner in skipped.items():
@@ -616,6 +694,7 @@ def setup(dry_run=False):
         enable_layout()
     save_config(path, before, after)
     write_atomic(plugin_state_dir() / "layout.json", json.dumps(layout))
+    refresh_link()
     print(f"wrote   {path}")
     if find_server():
         request("server.reload_config")
@@ -629,6 +708,8 @@ def uninstall():
     layout = plugin_state_dir() / "layout.json"
     if layout.exists():
         layout.unlink()  # from here on, events no longer relabel anything
+    if stable_script().is_symlink():
+        stable_script().unlink()
     path = herdr_config_path()
     before = read_config(path)
     save_config(path, before, remove_homerow(before))
@@ -661,6 +742,147 @@ def restore_labels():
             session_path(suffix).unlink()
 
 
+# --- move ------------------------------------------------------------------
+
+STYLE = re.compile(r"(\x1b\[[0-9;:]*m)")
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+KEY = re.compile(r"\x1b[\[O][A-D]|\x1b\[[0-?]*[ -/]*[@-~]|.", re.S)
+RESET, BOLD, DIM, REVERSE = "\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[7m"
+STATES = {"blocked": ("◉", "\x1b[31m"), "done": ("●", "\x1b[36m"), "working": ("◐", "\x1b[33m"), "idle": ("○", "")}
+
+
+def step(snapshot, pane_id, move):
+    """The pane one step away: the next agent in sidebar order, or the next tab of the workspace."""
+    agents = [agent["pane_id"] for agent in snapshot["agents"]]
+    tab_of = {pane["pane_id"]: pane["tab_id"] for pane in snapshot["panes"]}
+    if pane_id not in tab_of:  # closed in the meantime
+        return agents[0] if agents else pane_id
+    tabs = [tab["tab_id"] for tab in snapshot["tabs"]]
+    here, delta = tabs.index(tab_of[pane_id]), 1 if move.startswith("next") else -1
+
+    if move.endswith("tab"):
+        workspace = snapshot["tabs"][here]["workspace_id"]
+        row = [tab["tab_id"] for tab in snapshot["tabs"] if tab["workspace_id"] == workspace]
+        target = row[(row.index(tabs[here]) + delta) % len(row)]
+        active = {layout["tab_id"]: layout["focused_pane_id"] for layout in snapshot["layouts"]}
+        return pane_id if target == tabs[here] else active[target]
+
+    if pane_id in agents:
+        return agents[(agents.index(pane_id) + delta) % len(agents)]
+    # Not on an agent: the closest one in that direction, starting with this tab.
+    ahead = [agent for agent in agents[::delta] if (tabs.index(tab_of[agent]) - here) * delta >= 0]
+    return (ahead or agents[::delta] or [pane_id])[0]
+
+
+def cut(text, width):
+    if text.isascii() or 2 * len(text) <= width:
+        return text[:width]
+    for position, character in enumerate(text):
+        width -= cells(character)
+        if width < 0:
+            return text[:position]
+    return text
+
+
+def clip(text, width, fill=False):
+    """Cut styled text to a number of cells, or fill it up to them."""
+    kept = []
+    for part in STYLE.split(text):
+        if not STYLE.fullmatch(part):
+            part = cut(CONTROL.sub("", part), width)
+            width -= len(part) if part.isascii() else cells(part)
+        kept.append(part)
+    return "".join(kept) + " " * (width if fill else 0) + RESET
+
+
+def move_screen(snapshot, pane_id, content, layout, columns, rows):
+    """The popup, line by line: agents on the left, the chosen pane on the right, keys below."""
+    side, height = min(34, columns // 3), max(1, rows - 1)
+    names = {workspace["workspace_id"]: workspace["label"] for workspace in snapshot["workspaces"]}
+
+    agents, chosen = [], 0
+    for position, agent in enumerate(snapshot["agents"]):
+        key = f"[{layout['agents'][position]}] " if position < len(layout["agents"]) else ""
+        mark, color = STATES.get(agent["agent_status"], ("·", ""))
+        title = agent.get("terminal_title_stripped") or agent.get("agent") or ""
+        colors = (color, DIM)
+        if agent["pane_id"] == pane_id:
+            chosen, colors = position, (REVERSE, REVERSE)
+        agents.append(clip(f"{colors[0]} {mark} {key}{names[agent['workspace_id']]}", side, fill=True))
+        agents.append(clip(f"{colors[1]}   {title}", side, fill=True))
+    first = max(0, min(2 * chosen + 1 - height // 2, len(agents) - height))
+    left = agents[first : first + height]
+
+    tab_id = next((pane["tab_id"] for pane in snapshot["panes"] if pane["pane_id"] == pane_id), None)
+    workspace = next((tab["workspace_id"] for tab in snapshot["tabs"] if tab["tab_id"] == tab_id), None)
+    header = f"{BOLD} {names.get(workspace, '')} {RESET}"
+    for tab in snapshot["tabs"]:
+        if tab["workspace_id"] == workspace:
+            header += f"{REVERSE if tab['tab_id'] == tab_id else DIM} {tab['label']} {RESET}"
+    # The end of the pane is where the agent asks and answers.
+    right = [header, *content.splitlines()[-(height - 1) :]]
+
+    left += [" " * side] * (height - len(left))
+    right += [""] * (height - len(right))
+    lines = [f"{a}{DIM}│{RESET}{clip(b, columns - side - 1)}" for a, b in zip(left, right)]
+    back, down, up, forth = layout["move"]
+    keys = f"{down}/{up} agent   {back}/{forth} tab   esc go there   q stay where you were"
+    return [*lines, clip(f"{REVERSE} MOVE {RESET}  {keys}", columns)][:rows]
+
+
+def draw(snapshot, pane_id, layout):
+    try:
+        content = request("pane.read", pane_id=pane_id, source="visible", format="ansi")["read"]["text"]
+    except HomerowError:  # closed in the meantime
+        content = ""
+    lines = move_screen(snapshot, pane_id, content, layout, *shutil.get_terminal_size())
+    frame = "".join(f"\x1b[{row}H{line}\x1b[K" for row, line in enumerate(lines, 1))
+    sys.stdout.write("\x1b[?25l\x1b[?7l" + frame)
+    sys.stdout.flush()
+
+
+def choose(snapshot, pane_id, layout):
+    """Follow the keys until esc. Returns the pane to go to, or None to stay."""
+    moves = dict(zip(layout["move"], MOVES))
+    for letter, name in zip("DBAC", MOVES):  # arrow keys, in both forms terminals send
+        moves[f"\x1b[{letter}"] = moves[f"\x1bO{letter}"] = name
+    draw(snapshot, pane_id, layout)
+    with plain_typing(layout["ime"]):
+        while True:
+            if select.select([0], [], [], 1)[0]:
+                typed = os.read(0, 1024).decode(errors="replace")
+                if not typed:
+                    return None
+                for key in KEY.findall(typed):
+                    if key in moves:
+                        pane_id = step(snapshot, pane_id, moves[key])
+                    elif key in ("\x1b", "\r"):
+                        return pane_id
+                    elif key in ("q", "\x03"):
+                        return None
+            else:  # agents keep working while you look at them
+                snapshot = request("session.snapshot")["snapshot"]
+            draw(snapshot, pane_id, layout)
+
+
+def move(first):
+    """Pick a pane with the keys and go there at the end, so agents you only pass stay unseen."""
+    layout = read_json(plugin_state_dir() / "layout.json", {})
+    if not layout.get("move"):
+        raise HomerowError("the move keys are off; run setup")
+    for closed in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(closed, lambda *_: sys.exit(1))  # still gives the input method back
+    snapshot = request("session.snapshot")["snapshot"]
+    start, saved = snapshot["focused_pane_id"], termios.tcgetattr(0)
+    try:
+        tty.setraw(0, termios.TCSANOW)  # the default would drop what you typed while this started
+        target = choose(snapshot, step(snapshot, start, first), layout)
+    finally:
+        termios.tcsetattr(0, termios.TCSADRAIN, saved)
+    if target not in (None, start):
+        request("pane.focus", pane_id=target)
+
+
 # --- help ------------------------------------------------------------------
 
 
@@ -679,6 +901,7 @@ def help_lines(layout, keys, columns):
     own = [
         (" ".join(layout["agents"]), "agents, in sidebar order"),
         (" ".join(layout["tabs"]), "tabs of this workspace"),
+        (" ".join(layout.get("move", "")), "step through tabs and agents, esc to finish"),
         (layout.get("waiting"), "next agent waiting for you"),
         (layout.get("help"), "this overview"),
     ]
@@ -692,7 +915,7 @@ def help_lines(layout, keys, columns):
         if name not in ("prefix", "command", "indexed")
     ]
     for command in as_list(keys.get("command", [])):
-        if not command.get("command", "").startswith(PLUGIN_ID + "."):
+        if PLUGIN_ID not in command.get("command", ""):
             others.append((shown(command.get("key")), command.get("description") or command.get("command", "")))
     others = [(key, meaning) for key, meaning in others if key]
     if others:
@@ -744,6 +967,7 @@ def main(arguments):
         ("uninstall",): uninstall,
         ("sync",): sync,
         ("next",): go_to_next_waiting,
+        **{("move", name): lambda name=name: move(name) for name in MOVES},
         ("help",): show_help,
     }
     command = commands.get(tuple(arguments))
