@@ -67,6 +67,59 @@ class HerdrTest(unittest.TestCase):
         self.herdr.pump(1)
         self.assertEqual(self.herdr.focused()["pane_id"], panes[2])
 
+    def start_moving(self, key):
+        self.herdr.press(key)
+        self.eventually(lambda: " MOVE " in self.herdr.screen(), "the move popup did not open")
+
+    def type(self, text):
+        os.write(self.herdr.terminal, text.encode())
+        self.herdr.pump(0.4)
+
+    def text(self, pane):
+        return self.herdr.run("pane", "read", pane).stdout
+
+    def test_moving_only_visits_where_you_stop(self):
+        panes = [self.herdr.workspace(f"project-{number}", "claude")[1] for number in range(1, 5)]
+        self.herdr.run("tab", "create", "--workspace", panes[2].split(":")[0], "--label", "logs", "--no-focus")
+        for state in ("working", "idle"):
+            self.herdr.agent(panes[1], state=state)
+        self.herdr.run("pane", "send-text", panes[2], "echo SCREEN-$((1+2))")
+        self.herdr.run("pane", "send-keys", panes[2], "enter")
+        self.set_up_homerow()
+        self.assert_jump("1", "pane_id", panes[0])
+
+        self.start_moving("j")
+        self.type("j")
+        self.assertIn("SCREEN-3", self.herdr.screen())
+        self.assertEqual(self.herdr.focused()["pane_id"], panes[0])
+        self.type("l\x1b")
+        self.eventually(lambda: "logs" in self.tab_label(), "esc did not go to the second tab")
+        statuses = {agent["pane_id"]: agent["agent_status"] for agent in self.herdr.call("agent", "list")["agents"]}
+        self.assertEqual(statuses[panes[1]], "done")
+
+        self.start_moving("k")
+        self.type("kq")
+        self.eventually(lambda: " MOVE " not in self.herdr.screen())
+        self.assertIn("logs", self.tab_label())
+
+    def tab_label(self):
+        focused = self.herdr.focused()
+        tabs = self.herdr.call("tab", "list", "--workspace", focused["workspace_id"])["tabs"]
+        return next(tab["label"] for tab in tabs if tab["tab_id"] == focused["tab_id"])
+
+    def test_keys_typed_while_moving_never_reach_an_agent(self):
+        panes = [self.herdr.workspace(f"project-{number}", "claude")[1] for number in range(1, 6)]
+        self.set_up_homerow()
+        self.assert_jump("1", "pane_id", panes[0])
+        before = {pane: self.text(pane) for pane in panes}
+        for key in ("\x02", "j", "j", "x", "j"):  # faster than the popup opens
+            os.write(self.herdr.terminal, key.encode())
+            self.herdr.pump(0.04)
+        self.eventually(lambda: " MOVE " in self.herdr.screen())
+        self.type("\x1b")
+        self.eventually(lambda: self.herdr.focused()["pane_id"] == panes[3], "jjj did not reach the fourth agent")
+        self.assertEqual({pane: self.text(pane) for pane in panes}, before)
+
     def test_slash_shows_the_keys(self):
         self.set_up_homerow()
         self.herdr.press("/")
@@ -128,6 +181,7 @@ class HerdrTest(unittest.TestCase):
         self.herdr.action("uninstall")
         self.assert_labels(workspace, ["1", "logs"])
         self.eventually(lambda: self.herdr.config.read_text() == before)
+        self.assertEqual(list(self.herdr.root.glob("state/**/homerow.py")), [])
         self.herdr.run("tab", "rename", tab["tab_id"], "build")
         self.herdr.pump(1)
         self.assert_labels(workspace, ["1", "build"])

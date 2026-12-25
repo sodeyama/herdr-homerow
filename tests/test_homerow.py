@@ -41,6 +41,7 @@ class LayoutTest(unittest.TestCase):
         layout, bindings, _, skipped = resolve(keys)
         self.assertEqual(layout["agents"][:11], "123456789sd")
         self.assertEqual(layout["tabs"][:2], "qe")
+        self.assertEqual(layout["move"], "hjkl")
         self.assertIn(("s", "agent-10"), bindings)
         self.assertEqual(skipped, {"a": "zoom", "w": "lazygit"})
 
@@ -69,8 +70,34 @@ class LayoutTest(unittest.TestCase):
         self.assertNotIn("next-waiting", [action for _, action in resolve({}, waiting="")[1]])
 
     def test_custom_layout_leaves_vim_pane_keys_alone(self):
-        _, _, moved, _ = resolve({}, agents="123456789asdfg")
+        _, _, moved, _ = resolve({}, move="")
         self.assertNotIn("focus_pane_left", moved)
+
+    def test_the_move_keys_come_as_a_set(self):
+        _, bindings, moved, _ = resolve({})
+        self.assertIn(("j", "move-next-agent"), bindings)
+        self.assertEqual(moved["focus_pane_left"], "prefix+alt+h")
+        layout, bindings, _, skipped = resolve({"goto": "prefix+k"})
+        self.assertEqual((layout["move"], skipped), ("", {"k": "goto"}))
+        self.assertFalse([action for _, action in bindings if action.startswith("move-")])
+
+
+class SettingsTest(unittest.TestCase):
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "config.toml").write_text(text)
+            with mock.patch.object(homerow, "plugin_config_dir", lambda: Path(directory)):
+                return homerow.read_settings()
+
+    def test_a_config_from_before_the_move_keys_stays_as_it_was(self):
+        self.assertEqual(self.read('agents = "123456789asdfghjklzxvbnmp"')["move"], "")
+        self.assertEqual(self.read('agents = "123456789asdfg"')["move"], "")
+        self.assertEqual(self.read(homerow.DEFAULT_CONFIG)["move"], "hjkl")
+
+    def test_wrong_move_keys_are_refused(self):
+        for text in ('move = "hjk"', 'move = "aikl"', 'move = "hjk/"', 'tabs = ""\nmove = "qwer"', 'help = "h"\nmove = "hjkl"'):
+            with self.subTest(text), self.assertRaises(homerow.HomerowError):
+                self.read(text)
 
 
 class ConfigTest(unittest.TestCase):
@@ -99,7 +126,7 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual(parsed["keys"]["detach"], "prefix+alt+q")
                 self.assertTrue(parsed["experimental"][homerow.SWITCH_LAYOUT])
                 self.assertEqual(
-                    sum(c["command"].startswith(homerow.PLUGIN_ID) for c in parsed["keys"]["command"]), len(bindings)
+                    sum(homerow.PLUGIN_ID in c["command"] for c in parsed["keys"]["command"]), len(bindings)
                 )
                 for rows in parsed["ui"]["sidebar"]["agents"].get("rows_by_agent", {}).values():
                     self.assertEqual(rows[0][0]["token"], "$homerow")
@@ -263,6 +290,81 @@ class NextWaitingTest(unittest.TestCase):
         self.assertEqual(self.tour({}, 1), [None])
 
 
+class MoveTest(unittest.TestCase):
+    """w1 has a shell tab and an agent, w2 an agent next to a shell and a second tab, w3 one agent."""
+
+    TABS = {"w1:t1": ["s1"], "w1:t2": ["a1"], "w2:t1": ["a2", "s2"], "w2:t2": ["s3"], "w3:t1": ["a3"]}
+    SNAPSHOT = {
+        "workspaces": [{"workspace_id": f"w{n}", "label": f"project-{n}"} for n in (1, 2, 3)],
+        "tabs": [{"tab_id": tab, "workspace_id": tab[:2], "label": f"tab {tab}"} for tab in TABS],
+        "layouts": [{"tab_id": tab, "focused_pane_id": panes[-1]} for tab, panes in TABS.items()],
+        "panes": [{"pane_id": pane, "tab_id": tab} for tab, panes in TABS.items() for pane in panes],
+        "agents": [
+            {"pane_id": f"a{n}", "tab_id": tab, "workspace_id": tab[:2], "agent_status": status, "agent": "claude"}
+            for n, tab, status in ((1, "w1:t2", "idle"), (2, "w2:t1", "done"), (3, "w3:t1", "blocked"))
+        ],
+    }
+
+    def walk(self, pane, *moves):
+        for name in moves:
+            pane = homerow.step(self.SNAPSHOT, pane, name)
+        return pane
+
+    def test_agents_go_round_in_sidebar_order(self):
+        self.assertEqual(self.walk("a1", "next-agent"), "a2")
+        self.assertEqual(self.walk("a1", "next-agent", "next-agent", "next-agent"), "a1")
+        self.assertEqual(self.walk("a1", "previous-agent"), "a3")
+
+    def test_from_a_shell_it_goes_to_the_closest_agent(self):
+        self.assertEqual(self.walk("s1", "next-agent"), "a1")
+        self.assertEqual(self.walk("s1", "previous-agent"), "a3")
+        self.assertEqual(self.walk("s3", "next-agent"), "a3")
+        self.assertEqual(self.walk("s3", "previous-agent"), "a2")
+
+    def test_tabs_stay_in_their_workspace_and_open_where_you_left_them(self):
+        self.assertEqual(self.walk("s3", "next-tab"), "s2")
+        self.assertEqual(self.walk("a2", "previous-tab"), "s3")
+        self.assertEqual(self.walk("a3", "next-tab"), "a3")
+
+    def test_nowhere_to_go(self):
+        self.assertEqual(self.walk("closed", "next-agent"), "a1")
+        empty = {**self.SNAPSHOT, "agents": []}
+        self.assertEqual(homerow.step(empty, "s1", "next-agent"), "s1")
+        self.assertEqual(homerow.step(empty, "closed", "previous-tab"), "closed")
+
+    def screen(self, pane="a2", content="", columns=100, rows=12):
+        layout = {"agents": "12a", "move": "hjkl"}
+        lines = homerow.move_screen(self.SNAPSHOT, pane, content, layout, columns, rows)
+        return lines, [homerow.STYLE.sub("", line) for line in lines]
+
+    def test_the_screen_shows_the_list_the_tabs_and_the_end_of_the_pane(self):
+        lines, plain = self.screen(content="\n".join(f"\x1b[32mline {n}\x1b[0m" for n in range(50)))
+        self.assertEqual(len(plain), 12)
+        self.assertIn("● [2] project-2", plain[2])
+        self.assertTrue(lines[2].startswith(homerow.REVERSE))
+        self.assertIn("tab w2:t1  tab w2:t2", plain[0])
+        self.assertNotIn("w1:t1", plain[0])
+        self.assertTrue(plain[10].endswith("line 49"))
+        self.assertIn("j/k agent   h/l tab", plain[11])
+
+    def test_the_screen_fits_any_size(self):
+        content = "\x1b[1m" + "日本語の長い行" * 30 + "\x1b[0m\n\ttab\n"
+        for columns, rows in ((100, 12), (41, 5), (20, 3), (10, 1)):
+            for pane in ("a1", "a3", "s3", "closed"):
+                with self.subTest(columns=columns, rows=rows, pane=pane):
+                    _, plain = self.screen(pane, content, columns, rows)
+                    self.assertEqual(len(plain), rows)
+                    self.assertLessEqual(max(map(homerow.cells, plain)), columns)
+
+    def test_a_long_list_scrolls_to_the_chosen_agent(self):
+        self.assertIn("project-3", "".join(self.screen("a3", rows=4)[1][:3]))
+        self.assertIn("project-1", "".join(self.screen("a1", rows=4)[1][:3]))
+
+    def test_keys_are_told_apart(self):
+        self.assertEqual(homerow.KEY.findall("jj\x1b"), ["j", "j", "\x1b"])
+        self.assertEqual(homerow.KEY.findall("\x1b[B\x1bOA\x1b[1;5Cq"), ["\x1b[B", "\x1bOA", "\x1b[1;5C", "q"])
+
+
 class HelpTest(unittest.TestCase):
     KEYS = {
         "prefix": "ctrl+a",
@@ -271,6 +373,7 @@ class HelpTest(unittest.TestCase):
         "rename_tab": "",
         "command": [
             {"key": "prefix+a", "command": "sodeyama.homerow.agent-10", "description": "agent 10"},
+            {"key": "prefix+j", "command": "exec python3 /state/sodeyama.homerow/homerow.py move x", "description": "step"},
             {"key": "prefix+f5", "command": "lazygit"},
             {"key": "prefix+alt+t", "command": "htop"},
         ],
@@ -278,13 +381,13 @@ class HelpTest(unittest.TestCase):
     }
 
     def lines(self, columns=90, **layout):
-        return homerow.help_lines({"agents": "12a", "tabs": "qw", "waiting": "space", "help": "/", **layout}, self.KEYS, columns)
+        return homerow.help_lines({"agents": "12a", "tabs": "qw", "move": "hjkl", "waiting": "space", "help": "/", **layout}, self.KEYS, columns)
 
     def test_it_lists_homerow_and_your_own_bindings(self):
         text = "\n".join(self.lines())
-        for part in ("Press ctrl+a", "1 2 a", "q w", "space", "  shift+q ", "ctrl+z (no prefix)", "lazygit"):
+        for part in ("Press ctrl+a", "1 2 a", "q w", "h j k l", "space", "  shift+q ", "ctrl+z (no prefix)", "lazygit"):
             self.assertIn(part, text)
-        for part in ("agent 10", "rename tab", "alt+", "settings", "htop"):
+        for part in ("agent 10", "rename tab", "alt+", "settings", "htop", "step\n"):
             self.assertNotIn(part, text)
 
     def test_keys_that_are_off_are_left_out(self):
