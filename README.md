@@ -22,7 +22,8 @@ Herdr can jump to an agent or tab by number, but only to the first nine, and the
 
 homerow writes the key next to each one: `[a]` in the sidebar, `q` in the tab bar. Press your prefix, then that key, and you're there.
 
-- **Up to 25 agents and 9 tabs**, each one key after the prefix
+- **Up to 21 agents and 9 tabs**, each one key after the prefix
+- **`h` `j` `k` `l` look around**: step through agents and tabs without the prefix, and only go where you stop
 - **Space goes to whoever is waiting for you**: agents with a question first, then finished ones
 - **Labels stay correct** when you open, close, move or rename things
 - **Unnamed tabs get a name**: the agent's title, or the folder. Worktrees show only what tells them apart: `fix-login`, not `my-long-repository-n…`
@@ -82,12 +83,27 @@ herdr plugin uninstall sodeyama.homerow
 ## The keys
 
 <div align="center">
-<img src="assets/keyboard.svg" alt="Number row, home row and bottom row go to agents. The top letter row goes to tabs. C still opens a new tab. Space goes to the next agent that is waiting. Slash opens the overview." width="740">
+<img src="assets/keyboard.svg" alt="Number row, home row and bottom row go to agents. The top letter row goes to tabs. H, J, K and L step through tabs and agents. C still opens a new tab. Space goes to the next agent that is waiting. Slash opens the overview." width="740">
 </div>
 
 All of them come after your Herdr prefix, which is `ctrl+b` unless you changed it.
 
 `space` takes you to the next agent that needs you. Press it again for the one after that. Agents with a question come first, then the ones that finished while you were elsewhere. When nobody else is waiting, you stay where you are.
+
+### Look around with `h` `j` `k` `l`
+
+`prefix` `j` shows the next agent, and from there the keys work without the prefix:
+
+| | |
+|---|---|
+| `j` `k` | next and previous agent |
+| `l` `h` | next and previous tab of the workspace |
+| `esc` or `enter` | go there |
+| `q` | stay where you were |
+
+The arrow keys work too. You see each agent's screen as you pass, but you aren't there until `esc`. A finished agent you only pass still counts as waiting for you.
+
+### All keys
 
 `/` shows all of this in a popup, together with the other shortcuts your config sets. It leaves out those with Alt, which `prefix` `?` lists. From a shell, `herdr plugin action invoke sodeyama.homerow.help` opens the same popup.
 
@@ -114,10 +130,13 @@ Settings live in `config.toml` in the folder printed by `herdr plugin config-dir
 
 ```toml
 # Keys for agents, in sidebar order.
-agents = "123456789asdfghjklzxvbnmp"
+agents = "123456789asdfgzxvbnmp"
 
 # Keys for the tabs of the current workspace, left to right.
 tabs = "qwertyuio"
+
+# Keys to look around: previous tab, next agent, previous agent, next tab. Empty turns it off.
+move = "hjkl"
 
 # Key for the next agent that waits for you. Empty turns it off.
 waiting = "space"
@@ -138,12 +157,13 @@ label_color = "#e0af68"
 ime = false
 ```
 
-Run setup again after editing.
+Run setup again after editing. If your file is from before `move` existed, looking around is off until you add it. Take its keys out of `agents` first.
 
 **Keep `h` `j` `k` `l` for panes**, plus zoom, split and close:
 
 ```toml
 agents = "123456789asdfg"
+move = ""
 ```
 
 **Keep every Herdr shortcut except the numbers.** Tabs get no key:
@@ -151,11 +171,12 @@ agents = "123456789asdfg"
 ```toml
 agents = "123456789adfimtuy"
 tabs = ""
+move = ""
 ```
 
 ### Japanese, Chinese and Korean input on macOS
 
-With an input method on, the key after the prefix goes to the input method instead of Herdr, so nothing happens. Set `ime = true` and run setup again to fix that.
+With an input method on, the key after the prefix goes to the input method instead of Herdr, so nothing happens. Set `ime = true` and run setup again to fix that. While you look around with `h` `j` `k` `l`, homerow keeps the plain layout on until you're done.
 
 Herdr can switch to a plain keyboard layout after the prefix and back afterwards, but only to a layout that is in your macOS input sources. With only a Japanese input method there, the switch fails without a message. Setup turns on Herdr's `switch_ascii_input_source_in_prefix` and adds the missing layout, usually ABC, for you.
 
@@ -172,7 +193,7 @@ The layout stays in your input sources after uninstalling. You can remove it in 
  prefix + a ──▶ hop.sh ──────────────┴──▶ focus that agent
 ```
 
-Herdr runs `homerow.py` when agents, tabs or workspaces change. It labels them and saves which key leads where. A keypress runs `hop.sh`, a tiny shell script that reads that map, so a key always goes to what its label shows. The script took about 20 ms per jump on an M-series Mac. `space` asks Herdr who is waiting at that moment instead of reading the map.
+Herdr runs `homerow.py` when agents, tabs or workspaces change. It labels them and saves which key leads where. A keypress runs `hop.sh`, a tiny shell script that reads that map, so a key always goes to what its label shows. The script took about 20 ms per jump on an M-series Mac. `space` asks Herdr who is waiting at that moment instead of reading the map. `h` `j` `k` `l` open a popup that reads the other panes, and Herdr only changes focus when you leave it.
 
 Everything goes through Herdr's public plugin API.
 
