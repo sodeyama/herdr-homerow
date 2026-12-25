@@ -101,7 +101,7 @@ All of them come after your Herdr prefix, which is `ctrl+b` unless you changed i
 | `esc` or `enter` | go there |
 | `q` | stay where you were |
 
-The arrow keys work too. You see each agent's screen as you pass, but you aren't there until `esc`. A finished agent you only pass still counts as waiting for you.
+The arrow keys work too. You see each agent's screen as you pass, and `▶` marks it in the sidebar, but you aren't there until `esc`. A finished agent you only pass still counts as waiting for you.
 
 ### All keys
 

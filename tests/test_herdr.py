@@ -89,11 +89,19 @@ class HerdrTest(unittest.TestCase):
         self.assert_jump("1", "pane_id", panes[0])
 
         self.start_moving("j")
+        self.assertEqual(self.sidebar(), ["[1]", "▶[2]", "[3]", "[4]"])
         self.type("j")
-        self.assertIn("SCREEN-3", self.herdr.screen())
+        self.assertEqual(self.sidebar(), ["[1]", "[2]", "▶[3]", "[4]"])
+        screen = self.herdr.screen()
+        self.assertIn("SCREEN-3", screen)
+        self.assertLessEqual(screen.count("project-4"), 2)  # spaces and agents: no second list
+        self.herdr.agent(panes[3], state="working")  # an event that relabels everything
+        self.herdr.pump(0.6)
+        self.assertEqual(self.sidebar(), ["[1]", "[2]", "▶[3]", "[4]"])
         self.assertEqual(self.herdr.focused()["pane_id"], panes[0])
         self.type("l\x1b")
         self.eventually(lambda: "logs" in self.tab_label(), "esc did not go to the second tab")
+        self.assertEqual(self.sidebar(), ["[1]", "[2]", "[3]", "[4]"])
         statuses = {agent["pane_id"]: agent["agent_status"] for agent in self.herdr.call("agent", "list")["agents"]}
         self.assertEqual(statuses[panes[1]], "done")
 
@@ -101,6 +109,9 @@ class HerdrTest(unittest.TestCase):
         self.type("kq")
         self.eventually(lambda: " MOVE " not in self.herdr.screen())
         self.assertIn("logs", self.tab_label())
+
+    def sidebar(self):
+        return [agent["tokens"]["homerow"] for agent in self.herdr.call("agent", "list")["agents"]]
 
     def tab_label(self):
         focused = self.herdr.focused()

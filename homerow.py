@@ -24,11 +24,14 @@ import subprocess
 import sys
 import tempfile
 import termios
+import time
 import tty
 import unicodedata
 
 PLUGIN_ID = "sodeyama.homerow"
-TOKEN = re.compile(r', \{ token = "\$homerow"[^}]*\}|\{ token = "\$homerow"[^}]*\}(?:, )?')
+ITEM = r'\{ token = "\$homerow"(?:[^{}]|\{[^{}]*\})*\}'
+TOKEN = re.compile(f", {ITEM}|{ITEM}(?:, )?")
+MARK, MARK_COLOR = "▶", "#ff9e64"  # in the sidebar, on the agent that the move keys show
 DEFAULT_ROWS = '[["state_icon", "machine", "workspace", "tab"], ["agent"]]'
 BLOCK_START = "# >>> homerow >>> (managed: rerun setup instead of editing)"
 BLOCK_END = "# <<< homerow <<<"
@@ -246,15 +249,35 @@ def own_name(label, position, record):
     return None if not label or label == str(position) else label
 
 
+def agent_labels(snapshot, layout, marked=None):
+    labels = {}
+    for position, agent in enumerate(snapshot["agents"]):
+        label = f"[{layout['agents'][position]}]" if position < len(layout["agents"]) else ""
+        labels[agent["pane_id"]] = (MARK if agent["pane_id"] == marked else "") + label or None
+    return labels
+
+
+def write_labels(snapshot, labels):
+    for pane in snapshot["panes"]:
+        wanted = labels.get(pane["pane_id"])
+        if pane.get("tokens", {}).get("homerow") != wanted:
+            attempt("pane.report_metadata", pane_id=pane["pane_id"], source=PLUGIN_ID, tokens={"homerow": wanted})
+
+
+def marked_pane():
+    """The pane that the move keys show right now. They refresh the file every second."""
+    path = session_path(".moving")
+    try:
+        return path.read_text() if time.time() - path.stat().st_mtime < 3 else None
+    except OSError:
+        return None
+
+
 def plan(snapshot, layout, records):
-    """Pure part of sync: which labels to write, and where each key leads."""
+    """Pure part of sync: which tabs to rename, and where each key leads."""
     agents, tabs, panes = snapshot["agents"], snapshot["tabs"], snapshot["panes"]
-    tokens, jumps, renames, new_records = {}, [], {}, {}
-    for position, agent in enumerate(agents, 1):
-        reachable = position <= len(layout["agents"])
-        tokens[agent["pane_id"]] = f"[{layout['agents'][position - 1]}]" if reachable else None
-        if reachable:
-            jumps.append(f"agent {position} {agent['pane_id']}")
+    renames, new_records = {}, {}
+    jumps = [f"agent {n} {agent['pane_id']}" for n, agent in enumerate(agents[: len(layout["agents"])], 1)]
     positions = {}
     for tab in tabs:
         workspace = tab["workspace_id"]
@@ -270,7 +293,7 @@ def plan(snapshot, layout, records):
             renames[tab["tab_id"]] = label
         if key:
             jumps.append(f"tab-{workspace} {position} {tab['tab_id']}")
-    return tokens, jumps, renames, new_records
+    return jumps, renames, new_records
 
 
 def sync_once():
@@ -280,15 +303,11 @@ def sync_once():
     refresh_link()
     snapshot = request("session.snapshot")["snapshot"]
     records = read_json(session_path(".tabs.json"), {})
-    tokens, jumps, renames, new_records = plan(snapshot, layout, records)
+    jumps, renames, new_records = plan(snapshot, layout, records)
     # The map goes first, so a visible label never points at an old target.
     write_atomic(session_path(".jumps"), "\n".join(jumps) + "\n")
     write_atomic(session_path(".tabs.json"), json.dumps(new_records, ensure_ascii=False))
-    current = {pane["pane_id"]: pane.get("tokens", {}).get("homerow") for pane in snapshot["panes"]}
-    for pane_id, shown in current.items():
-        wanted = tokens.get(pane_id)
-        if shown != wanted:
-            attempt("pane.report_metadata", pane_id=pane_id, source=PLUGIN_ID, tokens={"homerow": wanted})
+    write_labels(snapshot, agent_labels(snapshot, layout, marked_pane()))
     for tab_id, label in renames.items():
         attempt("tab.rename", tab_id=tab_id, label=label)
 
@@ -565,7 +584,8 @@ def remove_homerow(text):
 
 
 def add_homerow(text, bindings, moved, color="", ime=False):
-    token = '{ token = "$homerow", bold = true' + (f', fg = "{color}"' if color else "") + " }"
+    rule = f'rules = [{{ starts_with = "{MARK}", fg = "{MARK_COLOR}" }}]'
+    token = '{ token = "$homerow", bold = true, ' + (f'fg = "{color}", ' if color else "") + rule + " }"
     config = parse_toml(text)
     sidebar = config.get("ui", {}).get("sidebar", {}).get("agents", {})
     footer = []
@@ -737,7 +757,7 @@ def restore_labels():
     for pane in snapshot["panes"]:
         if "homerow" in pane.get("tokens", {}):
             attempt("pane.report_metadata", pane_id=pane["pane_id"], source=PLUGIN_ID, tokens={"homerow": None})
-    for suffix in (".tabs.json", ".jumps", ".pending", ".lock", ".waiting.json"):
+    for suffix in (".tabs.json", ".jumps", ".pending", ".lock", ".waiting.json", ".moving"):
         if session_path(suffix).exists():
             session_path(suffix).unlink()
 
@@ -748,7 +768,6 @@ STYLE = re.compile(r"(\x1b\[[0-9;:]*m)")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 KEY = re.compile(r"\x1b[\[O][A-D]|\x1b\[[0-?]*[ -/]*[@-~]|.", re.S)
 RESET, BOLD, DIM, REVERSE = "\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[7m"
-STATES = {"blocked": ("◉", "\x1b[31m"), "done": ("●", "\x1b[36m"), "working": ("◐", "\x1b[33m"), "idle": ("○", "")}
 
 
 def step(snapshot, pane_id, move):
@@ -784,50 +803,34 @@ def cut(text, width):
     return text
 
 
-def clip(text, width, fill=False):
-    """Cut styled text to a number of cells, or fill it up to them."""
+def clip(text, width):
+    """Cut styled text to a number of cells."""
     kept = []
     for part in STYLE.split(text):
         if not STYLE.fullmatch(part):
             part = cut(CONTROL.sub("", part), width)
             width -= len(part) if part.isascii() else cells(part)
         kept.append(part)
-    return "".join(kept) + " " * (width if fill else 0) + RESET
+    return "".join(kept) + RESET
 
 
 def move_screen(snapshot, pane_id, content, layout, columns, rows):
-    """The popup, line by line: agents on the left, the chosen pane on the right, keys below."""
-    side, height = min(34, columns // 3), max(1, rows - 1)
-    names = {workspace["workspace_id"]: workspace["label"] for workspace in snapshot["workspaces"]}
-
-    agents, chosen = [], 0
-    for position, agent in enumerate(snapshot["agents"]):
-        key = f"[{layout['agents'][position]}] " if position < len(layout["agents"]) else ""
-        mark, color = STATES.get(agent["agent_status"], ("·", ""))
-        title = agent.get("terminal_title_stripped") or agent.get("agent") or ""
-        colors = (color, DIM)
-        if agent["pane_id"] == pane_id:
-            chosen, colors = position, (REVERSE, REVERSE)
-        agents.append(clip(f"{colors[0]} {mark} {key}{names[agent['workspace_id']]}", side, fill=True))
-        agents.append(clip(f"{colors[1]}   {title}", side, fill=True))
-    first = max(0, min(2 * chosen + 1 - height // 2, len(agents) - height))
-    left = agents[first : first + height]
-
+    """The popup, line by line: where this is, the end of that pane, and the keys."""
     tab_id = next((pane["tab_id"] for pane in snapshot["panes"] if pane["pane_id"] == pane_id), None)
     workspace = next((tab["workspace_id"] for tab in snapshot["tabs"] if tab["tab_id"] == tab_id), None)
-    header = f"{BOLD} {names.get(workspace, '')} {RESET}"
+    name = next((space["label"] for space in snapshot["workspaces"] if space["workspace_id"] == workspace), "")
+    key = agent_labels(snapshot, layout).get(pane_id) or ""
+    header = f"{BOLD} {key} {name} {RESET}"
     for tab in snapshot["tabs"]:
         if tab["workspace_id"] == workspace:
             header += f"{REVERSE if tab['tab_id'] == tab_id else DIM} {tab['label']} {RESET}"
-    # The end of the pane is where the agent asks and answers.
-    right = [header, *content.splitlines()[-(height - 1) :]]
-
-    left += [" " * side] * (height - len(left))
-    right += [""] * (height - len(right))
-    lines = [f"{a}{DIM}│{RESET}{clip(b, columns - side - 1)}" for a, b in zip(left, right)]
     back, down, up, forth = layout["move"]
     keys = f"{down}/{up} agent   {back}/{forth} tab   esc go there   q stay where you were"
-    return [*lines, clip(f"{REVERSE} MOVE {RESET}  {keys}", columns)][:rows]
+
+    height = max(1, rows - 2)
+    lines = content.splitlines()[-height:]  # the end is where an agent asks and answers
+    lines += [""] * (height - len(lines))
+    return [clip(line, columns) for line in (header, *lines, f"{REVERSE} MOVE {RESET}  {keys}")][:rows]
 
 
 def draw(snapshot, pane_id, layout):
@@ -841,12 +844,21 @@ def draw(snapshot, pane_id, layout):
     sys.stdout.flush()
 
 
-def choose(snapshot, pane_id, layout):
+def show(pane_id, layout):
+    """Show a pane in the popup, and mark its agent in Herdr's own sidebar."""
+    snapshot = request("session.snapshot")["snapshot"]
+    write_atomic(session_path(".moving"), pane_id)
+    draw(snapshot, pane_id, layout)
+    write_labels(snapshot, agent_labels(snapshot, layout, pane_id))
+    return snapshot
+
+
+def choose(pane_id, layout):
     """Follow the keys until esc. Returns the pane to go to, or None to stay."""
     moves = dict(zip(layout["move"], MOVES))
     for letter, name in zip("DBAC", MOVES):  # arrow keys, in both forms terminals send
         moves[f"\x1b[{letter}"] = moves[f"\x1bO{letter}"] = name
-    draw(snapshot, pane_id, layout)
+    snapshot = show(pane_id, layout)
     with plain_typing(layout["ime"]):
         while True:
             if select.select([0], [], [], 1)[0]:
@@ -860,9 +872,7 @@ def choose(snapshot, pane_id, layout):
                         return pane_id
                     elif key in ("q", "\x03"):
                         return None
-            else:  # agents keep working while you look at them
-                snapshot = request("session.snapshot")["snapshot"]
-            draw(snapshot, pane_id, layout)
+            snapshot = show(pane_id, layout)  # also after a second without a key: agents keep working
 
 
 def move(first):
@@ -876,8 +886,12 @@ def move(first):
     start, saved = snapshot["focused_pane_id"], termios.tcgetattr(0)
     try:
         tty.setraw(0, termios.TCSANOW)  # the default would drop what you typed while this started
-        target = choose(snapshot, step(snapshot, start, first), layout)
+        target = choose(step(snapshot, start, first), layout)
     finally:
+        if session_path(".moving").exists():
+            session_path(".moving").unlink()
+        snapshot = request("session.snapshot")["snapshot"]
+        write_labels(snapshot, agent_labels(snapshot, layout))
         termios.tcsetattr(0, termios.TCSADRAIN, saved)
     if target not in (None, start):
         request("pane.focus", pane_id=target)

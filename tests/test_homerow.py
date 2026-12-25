@@ -143,8 +143,14 @@ class ConfigTest(unittest.TestCase):
 
     def test_the_label_sits_next_to_the_state_icon(self):
         after = homerow.add_homerow(self.CONFIGS["icon first"], [], {})
-        row = homerow.parse_toml(after)["ui"]["sidebar"]["agents"]["rows"][0]
-        self.assertEqual(row, ["state_icon", {"token": "$homerow", "bold": True}, "workspace"])
+        icon, label, workspace = homerow.parse_toml(after)["ui"]["sidebar"]["agents"]["rows"][0]
+        self.assertEqual((icon, label["token"], label["bold"], workspace), ("state_icon", "$homerow", True, "workspace"))
+        self.assertEqual(label["rules"][0]["starts_with"], homerow.MARK)
+
+    def test_labels_of_earlier_versions_are_removed_too(self):
+        for token in ('{ token = "$homerow", bold = true }', '{ token = "$homerow", bold = true, fg = "#7aa2f7" }'):
+            before = f'[ui.sidebar.agents]\nrows = [["state_icon", {token}, "workspace"], [{token}, "agent"]]\n'
+            self.assertEqual(homerow.remove_homerow(before), self.CONFIGS["icon first"])
 
 
 class InputMethodTest(unittest.TestCase):
@@ -198,13 +204,13 @@ class PlanTest(unittest.TestCase):
         return homerow.plan(snapshot, {**self.LAYOUT, **layout}, records or {})
 
     def test_unnamed_tabs_show_the_folder(self):
-        _, jumps, renames, _ = self.plan(["1", "logs", "3"])
+        jumps, renames, _ = self.plan(["1", "logs", "3"])
         self.assertEqual(renames, {"w1:t1": "q repo-1", "w1:t2": "w logs", "w1:t3": "repo-3"})
         self.assertEqual(jumps, ["tab-w1 1 w1:t1", "tab-w1 2 w1:t2"])
 
     def test_nothing_is_renamed_twice(self):
-        _, _, renames, records = self.plan(["1", "logs"])
-        _, _, again, _ = self.plan([renames["w1:t1"], renames["w1:t2"]], records)
+        _, renames, records = self.plan(["1", "logs"])
+        _, again, _ = self.plan([renames["w1:t1"], renames["w1:t2"]], records)
         self.assertEqual(again, {})
 
     def test_agent_title_beats_the_folder_and_is_shortened(self):
@@ -220,7 +226,7 @@ class PlanTest(unittest.TestCase):
             ("ログイン画面の修正", "claude", "q ログイン画…"),
         ):
             with self.subTest(title):
-                self.assertEqual(self.plan(["1"], agents=agent(title, kind))[2]["w1:t1"], expected)
+                self.assertEqual(self.plan(["1"], agents=agent(title, kind))[1]["w1:t1"], expected)
 
     def test_worktrees_show_what_tells_them_apart(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -240,17 +246,23 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(homerow.folder_name(directory + "/main"), "main")
 
     def test_names_can_stay_off(self):
-        _, _, renames, _ = self.plan(["1"], name_tabs=False)
+        _, renames, _ = self.plan(["1"], name_tabs=False)
         self.assertEqual(renames, {"w1:t1": "q"})
 
     def test_tab_names_can_be_left_alone(self):
-        _, jumps, renames, _ = self.plan(["1", "logs"], tabs="", name_tabs=False)
+        jumps, renames, _ = self.plan(["1", "logs"], tabs="", name_tabs=False)
         self.assertEqual((jumps, renames), ([], {}))
 
     def test_agents_beyond_the_last_key_get_no_label(self):
         agents = [{"pane_id": f"w1:p{n}", "tab_id": "w1:t1"} for n in range(1, 5)]
-        tokens, _, _, _ = self.plan(["1"], agents=agents)
-        self.assertEqual(list(tokens.values()), ["[1]", "[2]", "[a]", None])
+        labels = homerow.agent_labels({"agents": agents}, self.LAYOUT)
+        self.assertEqual(list(labels.values()), ["[1]", "[2]", "[a]", None])
+        self.assertEqual(len(self.plan(["1"], agents=agents)[0]), 4)  # three agents and a tab
+
+    def test_the_sidebar_marks_what_the_move_keys_show(self):
+        agents = [{"pane_id": f"w1:p{n}"} for n in range(1, 5)]
+        for marked, expected in (("w1:p2", ["[1]", "▶[2]", "[a]", None]), ("w1:p4", ["[1]", "[2]", "[a]", "▶"])):
+            self.assertEqual(list(homerow.agent_labels({"agents": agents}, self.LAYOUT, marked).values()), expected)
 
 
 class NextWaitingTest(unittest.TestCase):
@@ -337,14 +349,13 @@ class MoveTest(unittest.TestCase):
         lines = homerow.move_screen(self.SNAPSHOT, pane, content, layout, columns, rows)
         return lines, [homerow.STYLE.sub("", line) for line in lines]
 
-    def test_the_screen_shows_the_list_the_tabs_and_the_end_of_the_pane(self):
+    def test_the_screen_shows_the_tabs_and_the_end_of_the_pane(self):
         lines, plain = self.screen(content="\n".join(f"\x1b[32mline {n}\x1b[0m" for n in range(50)))
         self.assertEqual(len(plain), 12)
-        self.assertIn("● [2] project-2", plain[2])
-        self.assertTrue(lines[2].startswith(homerow.REVERSE))
-        self.assertIn("tab w2:t1  tab w2:t2", plain[0])
+        self.assertIn("[2] project-2  tab w2:t1  tab w2:t2", plain[0])
+        self.assertIn(f"{homerow.REVERSE} tab w2:t1 ", lines[0])
         self.assertNotIn("w1:t1", plain[0])
-        self.assertTrue(plain[10].endswith("line 49"))
+        self.assertEqual(plain[1:11], [f"line {n}" for n in range(40, 50)])
         self.assertIn("j/k agent   h/l tab", plain[11])
 
     def test_the_screen_fits_any_size(self):
@@ -355,10 +366,6 @@ class MoveTest(unittest.TestCase):
                     _, plain = self.screen(pane, content, columns, rows)
                     self.assertEqual(len(plain), rows)
                     self.assertLessEqual(max(map(homerow.cells, plain)), columns)
-
-    def test_a_long_list_scrolls_to_the_chosen_agent(self):
-        self.assertIn("project-3", "".join(self.screen("a3", rows=4)[1][:3]))
-        self.assertIn("project-1", "".join(self.screen("a1", rows=4)[1][:3]))
 
     def test_keys_are_told_apart(self):
         self.assertEqual(homerow.KEY.findall("jj\x1b"), ["j", "j", "\x1b"])
