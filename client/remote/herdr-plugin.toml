@@ -1,0 +1,30 @@
+id = "sodeyama.homerow.remote"
+name = "homerow remote"
+version = "0.1.0"
+min_herdr_version = "0.9.3"
+description = "Reach popups for the selected Herdr machine"
+platforms = ["linux", "macos"]
+
+[[panes]]
+id = "say"
+title = "Agents"
+placement = "popup"
+width = "85%"
+height = "80%"
+command = ["python3", "popup.py"]
+
+[[panes]]
+id = "compact"
+title = "Compact"
+placement = "popup"
+width = "85%"
+height = "80%"
+command = ["python3", "popup.py"]
+
+[[panes]]
+id = "delegate"
+title = "New agent"
+placement = "popup"
+width = "70%"
+height = "50%"
+command = ["python3", "popup.py"]
