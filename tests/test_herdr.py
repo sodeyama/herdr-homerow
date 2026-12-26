@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 import unittest
 
 from sandbox import CONFIG, Sandbox
@@ -43,6 +44,25 @@ class HerdrTest(unittest.TestCase):
             self.assertIn(label, screen)
         for key, position in (("a", 10), ("d", 12), ("1", 1), ("9", 9), ("s", 11)):
             self.assert_jump(key, "pane_id", panes[position - 1])
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS IME")
+    def test_fullwidth_shortcuts_and_move_without_touching_the_host_ime(self):
+        self.herdr.config.write_text(
+            self.config + "\n[experimental]\nswitch_ascii_input_source_in_prefix = false\n"
+        )
+        plugin = self.herdr.root / "herdr/plugins/config/sodeyama.homerow/config.toml"
+        plugin.parent.mkdir(parents=True, exist_ok=True)
+        plugin.write_text('ime = true\nmove = "hjkl"\n')
+        first, second, third = [self.herdr.workspace(name, "claude")[1] for name in ("one", "two", "three")]
+        tab = self.herdr.call("tab", "create", "--workspace", first.split(":")[0], "--no-focus")
+        self.set_up_homerow()
+        self.assert_jump("１", "pane_id", first)
+        self.assert_jump("ｗ", "tab_id", tab["tab"]["tab_id"])
+        self.assert_jump("q", "pane_id", first)
+        self.start_moving("ｊ")
+        self.type("ｊ\r")
+        self.eventually(lambda: self.herdr.focused()["pane_id"] == third)
+        self.assert_jump("２", "pane_id", second)
 
     def test_labels_move_up_when_an_agent_leaves(self):
         panes = [self.herdr.workspace(f"project-{number}", "claude")[1] for number in range(1, 5)]

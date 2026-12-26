@@ -141,6 +141,34 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(after.count(homerow.SWITCH_LAYOUT), 1)
             self.assertIn(before, after)
 
+    def test_ime_aliases_respect_the_users_keys_and_existing_actions(self):
+        before = '[keys]\nzoom = "prefix+ｊ"\n[[keys.command]]\nkey = "prefix+１"\ncommand = "logs"\n'
+        bindings = [("1", "agent-1"), ("a", "agent-2"), ("j", "move-next-agent"),
+                    ("w", "tab-2"), ("/", "help"), ("space", "next-waiting")]
+
+        def keys(enabled):
+            after = homerow.add_homerow(before, bindings, {}, ime=enabled)
+            self.assertEqual(homerow.remove_homerow(after), before)
+            return [entry["key"] for entry in homerow.parse_toml(after)["keys"]["command"][1:]]
+
+        self.assertEqual(keys(False), ["prefix+" + key for key, _ in bindings])
+        self.assertEqual(keys(True), [
+            "prefix+1", ["prefix+a", "prefix+ａ"], "prefix+j",
+            ["prefix+w", "prefix+ｗ"], ["prefix+/", "prefix+／"], "prefix+space",
+        ])
+
+    def test_move_handles_split_utf8_and_only_converts_fullwidth_shortcuts(self):
+        layout = {"move": "hjkl", "ime": True}
+        data = "ｊあｋ".encode()
+        with mock.patch.object(homerow, "show", return_value={}), \
+                mock.patch.object(homerow.select, "select", return_value=([0], [], [])), \
+                mock.patch.object(homerow.os, "read", side_effect=[data[:1], data[1:], "ｑ".encode()]), \
+                mock.patch.object(homerow, "step", side_effect=["two", "one"]) as step:
+            self.assertIsNone(homerow.choose("one", layout))
+        self.assertEqual(step.call_args_list, [
+            mock.call({}, "one", "next-agent"), mock.call({}, "two", "previous-agent")
+        ])
+
     def test_the_label_sits_next_to_the_state_icon(self):
         after = homerow.add_homerow(self.CONFIGS["icon first"], [], {})
         icon, label, workspace = homerow.parse_toml(after)["ui"]["sidebar"]["agents"]["rows"][0]

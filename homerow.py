@@ -9,6 +9,7 @@
   help                show which key does what
 """
 
+import codecs
 import contextlib
 import fcntl
 import json
@@ -410,7 +411,9 @@ def plain_typing(wanted):
     ):
         yield
         return
-    carbon.TISSelectInputSource(plain)
+    if carbon.TISSelectInputSource(plain) != 0:
+        yield
+        return
     try:
         yield
     finally:
@@ -511,8 +514,7 @@ def read_settings():
     return settings
 
 
-def resolve_layout(settings, keys, defaults):
-    """Decide who gets each key. The user's bindings win, then homerow, then Herdr's defaults."""
+def claimed_keys(keys):
     claimed = {}
     for name, value in keys.items():
         if name == "command":
@@ -521,6 +523,12 @@ def resolve_layout(settings, keys, defaults):
         elif name not in ("prefix", "indexed"):
             claimed.update(dict.fromkeys(prefix_keys(value), name))
 
+    return claimed
+
+
+def resolve_layout(settings, keys, defaults):
+    """Decide who gets each key. The user's bindings win, then homerow, then Herdr's defaults."""
+    claimed = claimed_keys(keys)
     layout, bindings, skipped = dict(settings), [], {}
     for kind, native in (("agents", "focus_agent"), ("tabs", "switch_tab")):
         kept = ""
@@ -620,7 +628,14 @@ def add_homerow(text, bindings, moved, color="", ime=False):
     elif relocated:
         text = text[:start] + block(*relocated) + text[start:]
 
+    claimed = set(claimed_keys(config.get("keys", {}))) | {key for key, _ in bindings}
     for key, action in bindings:
+        shortcut = f"prefix+{key}"
+        # IME の切り替え前に確定した全角キーも受け取る。既存の割り当てを優先する。
+        if ime and re.fullmatch(r"[a-z0-9/]", key):
+            wide = chr(ord(key) + 0xFEE0)
+            if wide not in claimed:
+                shortcut = [shortcut, f"prefix+{wide}"]
         run = ['type = "plugin_action"', f'command = "{PLUGIN_ID}.{action}"']
         if action.startswith("move-"):
             # Herdr holds back what you type while a popup of this type opens. It would reach the
@@ -630,7 +645,7 @@ def add_homerow(text, bindings, moved, color="", ime=False):
             run = ['type = "popup"', f"command = {json.dumps(command, ensure_ascii=False)}", *size]
         footer += [
             "[[keys.command]]",
-            f'key = "prefix+{key}"',
+            f"key = {json.dumps(shortcut, ensure_ascii=False)}",
             *run,
             f'description = "{"homerow keys" if action == "help" else action.replace("-", " ")}"',
         ]
@@ -702,7 +717,8 @@ def setup(dry_run=False):
         print(f"kept    prefix+{key} stays on your own binding: {owner}")
     enable_layout = None
     if ime and not parse_toml(after)["experimental"][SWITCH_LAYOUT]:
-        print(f"kept    {SWITCH_LAYOUT} = false in your Herdr config, so ime has no effect")
+        layout["switch_input"] = False
+        print(f"kept    {SWITCH_LAYOUT} = false, so automatic switching has no effect")
     elif ime:
         name, enabled, enable = ascii_layout()
         if not enabled:
@@ -858,21 +874,23 @@ def choose(pane_id, layout):
     moves = dict(zip(layout["move"], MOVES))
     for letter, name in zip("DBAC", MOVES):  # arrow keys, in both forms terminals send
         moves[f"\x1b[{letter}"] = moves[f"\x1bO{letter}"] = name
-    snapshot = show(pane_id, layout)
-    with plain_typing(layout["ime"]):
-        while True:
-            if select.select([0], [], [], 1)[0]:
-                typed = os.read(0, 1024).decode(errors="replace")
-                if not typed:
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    while True:
+        snapshot = show(pane_id, layout)
+        if select.select([0], [], [], 1)[0]:
+            data = os.read(0, 1024)
+            if not data:
+                return None
+            for key in KEY.findall(decoder.decode(data)):
+                # 移動中の英数字だけを扱い、ペインの通常入力には触れない。
+                if layout["ime"] and re.fullmatch(r"[ａ-ｚ０-９]", key):
+                    key = chr(ord(key) - 0xFEE0)
+                if key in moves:
+                    pane_id = step(snapshot, pane_id, moves[key])
+                elif key in ("\x1b", "\r"):
+                    return pane_id
+                elif key in ("q", "\x03"):
                     return None
-                for key in KEY.findall(typed):
-                    if key in moves:
-                        pane_id = step(snapshot, pane_id, moves[key])
-                    elif key in ("\x1b", "\r"):
-                        return pane_id
-                    elif key in ("q", "\x03"):
-                        return None
-            snapshot = show(pane_id, layout)  # also after a second without a key: agents keep working
 
 
 def move(first):
@@ -882,17 +900,19 @@ def move(first):
         raise HomerowError("the move keys are off; run setup")
     for closed in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(closed, lambda *_: sys.exit(1))  # still gives the input method back
-    snapshot = request("session.snapshot")["snapshot"]
-    start, saved = snapshot["focused_pane_id"], termios.tcgetattr(0)
+    saved = termios.tcgetattr(0)
     try:
         tty.setraw(0, termios.TCSANOW)  # the default would drop what you typed while this started
-        target = choose(step(snapshot, start, first), layout)
+        with plain_typing(layout.get("switch_input", layout["ime"])):
+            snapshot = request("session.snapshot")["snapshot"]
+            start = snapshot["focused_pane_id"]
+            target = choose(step(snapshot, start, first), layout)
     finally:
+        termios.tcsetattr(0, termios.TCSADRAIN, saved)
         if session_path(".moving").exists():
             session_path(".moving").unlink()
         snapshot = request("session.snapshot")["snapshot"]
         write_labels(snapshot, agent_labels(snapshot, layout))
-        termios.tcsetattr(0, termios.TCSADRAIN, saved)
     if target not in (None, start):
         request("pane.focus", pane_id=target)
 
