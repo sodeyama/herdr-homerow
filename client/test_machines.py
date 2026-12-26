@@ -151,8 +151,9 @@ class Machines(unittest.TestCase):
     def test_remote_links(self):
         self.send("\x02v")
         self.check_focus(self.remote, self.v)
-        for pane, url in ((self.b, "https://other.invalid"), (self.v, "https://example.invalid/a?x=1")):
-            self.remote.run("pane", "send-text", pane, f"echo '{url}'")
+        url = "https://example.invalid/a?x=1"
+        for pane, value in ((self.b, "https://other.invalid"), (self.v, url)):
+            self.remote.run("pane", "send-text", pane, f"echo '{value}'")
             self.remote.run("pane", "send-keys", pane, "enter")
         self.check_screen(url, "https://other.invalid")
         opened = self.local.root / "opened"
@@ -168,6 +169,21 @@ class Machines(unittest.TestCase):
         self.assertEqual(opened.read_text().splitlines(), [url])
         self.assertFalse((self.remote.root / "opened").exists())
         self.check_focus(self.remote, self.v)
+
+    @unittest.skipUnless(REACH, "HERDR_REACH_DIR に herdr-reach を指定してください")
+    def test_local_reach(self):
+        self.local.run("plugin", "link", str(Path(REACH).resolve()))
+        self.local.run("pane", "send-text", self.x, "echo https://local.invalid/page")
+        self.local.run("pane", "send-keys", self.x, "enter")
+        self.check_screen("https://local.invalid/page")
+        for key, label in ((",", "This session"), ("、", "This session"),
+                           (".", "Open which link or file?"), ("。", "Open which link or file?")):
+            self.send("\x02" + key)
+            self.check_screen(label)
+            self.send("\x1b")
+            self.check_screen("https://local.invalid/page")
+            self.check_focus(self.local, self.x)
+        self.assertFalse((self.local.root / "opened").exists())
 
     def link_remote(self):
         from prepare_remote import prepare
@@ -192,6 +208,13 @@ class Machines(unittest.TestCase):
         self.send("\x1b")
         self.check_screen("REMOTE-11")
         self.assertFalse((self.local.root / "opened").exists())
+        self.remote.run("pane", "send-text", self.v, "echo https://also.invalid")
+        self.remote.run("pane", "send-keys", self.v, "enter")
+        self.check_screen("https://also.invalid")
+        self.send("\x02．\t")
+        self.check_screen("Remote files", "[a] sample.md")
+        self.send("\x1b")
+        self.check_focus(self.remote, self.v)
 
     @unittest.skipUnless(REACH, "HERDR_REACH_DIR に herdr-reach を指定してください")
     def test_remote_reach(self):

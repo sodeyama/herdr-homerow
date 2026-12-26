@@ -15,6 +15,14 @@ fn homerow_state() -> (ClientShellState, ClientEndpointId) {
         [ui.sidebar.agents]
         rows = [["state_icon", {token = "$homerow"}, "machine", "workspace"], ["agent"]]
         [[keys.command]]
+        key = "prefix+,"
+        type = "plugin_action"
+        command = "sodeyama.reach.say"
+        [[keys.command]]
+        key = "prefix+."
+        type = "plugin_action"
+        command = "sodeyama.reach.open"
+        [[keys.command]]
         key = ["prefix+1", "prefix+１"]
         type = "plugin_action"
         command = "sodeyama.homerow.agent-1"
@@ -153,4 +161,51 @@ fn homerow_waiting_prefers_questions_and_skips_current_or_offline() {
     state.endpoints[0].snapshot.as_mut().unwrap().agents[1].agent_status = AgentStatus::Idle;
     state.endpoints[0].snapshot.as_mut().unwrap().agents[0].agent_status = AgentStatus::Blocked;
     assert!(keys(&mut state, "\x02 ").actions.is_empty());
+}
+
+#[test]
+fn homerow_links_only_open_selected_web_addresses() {
+    let (mut state, remote) = homerow_state();
+    assert!(state.activate_endpoint_projection(&remote));
+    let mut view = surface();
+    view.boot_id = "remote-boot".into();
+    view.frame.hyperlinks = vec![
+        "file:///tmp/test".into(),
+        "javascript:alert(1)".into(),
+        "https://example.invalid/\x1b[2J".into(),
+        "https://example.invalid/ok".into(),
+    ];
+    for (i, cell) in view.frame.cells.iter_mut().take(4).enumerate() {
+        cell.hyperlink = Some(i as u32);
+    }
+    state.set_pane_surface(view);
+    for prefix in ["\x02.", "\x02．", "\x02。"] {
+        assert!(keys(&mut state, prefix).actions.is_empty());
+        assert_eq!(state.take_input_source_changes(), vec![true]);
+        let result = keys(&mut state, "ａ");
+        assert!(
+            matches!(result.actions.as_slice(), [ClientShellAction::OpenSafeWebUrl(url)]
+            if url == "https://example.invalid/ok")
+        );
+        assert_eq!(state.take_input_source_changes(), vec![false]);
+    }
+    keys(&mut state, "\x02.");
+    let mut next = state.endpoints[1].snapshot.clone().unwrap();
+    next.boot_id = "changed".into();
+    state.set_endpoint_snapshot(&remote, next);
+    assert!(keys(&mut state, "\r").actions.is_empty());
+}
+
+#[test]
+fn homerow_popup_waits_without_typing_into_the_underlying_pane() {
+    let (mut state, remote) = homerow_state();
+    assert!(state.activate_endpoint_projection(&remote));
+    let result = keys(&mut state, "\x02、a\r");
+    assert!(state.popup_pending);
+    assert!(result.actions.is_empty() && result.requests.is_empty());
+    let mut next = state.endpoints[1].snapshot.clone().unwrap();
+    next.boot_id = "changed".into();
+    state.set_endpoint_snapshot(&remote, next);
+    state.tick_homerow(std::time::Instant::now());
+    assert!(!state.popup_pending);
 }
