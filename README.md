@@ -28,7 +28,7 @@ homerow writes the key next to each one: `[a]` in the sidebar, `q` in the tab ba
 - **Labels stay correct** when you open, close, move or rename things
 - **Unnamed tabs get a name**: the agent's title, or the folder. Worktrees show only what tells them apart: `fix-login`, not `my-long-repository-n…`
 - **Your own key bindings win.** homerow only takes keys you haven't assigned, and uninstalling restores your config
-- **Works with stock Herdr.** No fork, no patch, no background process
+- **Works with stock Herdr on one machine.** Use the [optional 0.9.5 client](client/README.md) for shortcuts across SSH machines.
 
 ## Install
 
@@ -176,9 +176,9 @@ move = ""
 
 ### Japanese, Chinese and Korean input on macOS
 
-With an input method on, the key after the prefix goes to the input method instead of Herdr, so nothing happens. Set `ime = true` and run setup again to fix that. While you look around with `h` `j` `k` `l`, homerow keeps the plain layout on until you're done.
+Set `ime = true` and run setup again. If a key reaches Herdr as a fullwidth digit, lowercase letter or slash during the layout switch, the shortcut still works. For example, `prefix` `２` works like `prefix` `2`. Your existing fullwidth bindings keep priority. Text still in the IME's composition buffer has yet to reach the terminal.
 
-Herdr can switch to a plain keyboard layout after the prefix and back afterwards, but only to a layout that is in your macOS input sources. With only a Japanese input method there, the switch fails without a message. Setup turns on Herdr's `switch_ascii_input_source_in_prefix` and adds the missing layout, usually ABC, for you.
+Herdr switches to a plain keyboard layout after the prefix and switches back when you finish moving. Setup enables `switch_ascii_input_source_in_prefix` and adds the missing layout, usually ABC, to your macOS input sources. An explicit `false` keeps automatic switching off.
 
 The layout stays in your input sources after uninstalling. You can remove it in System Settings > Keyboard > Input Sources.
 
@@ -195,15 +195,18 @@ The layout stays in your input sources after uninstalling. You can remove it in 
 
 Herdr runs `homerow.py` when agents, tabs or workspaces change. It labels them and saves which key leads where. A keypress runs `hop.sh`, a tiny shell script that reads that map, so a key always goes to what its label shows. The script took about 20 ms per jump on an M-series Mac. `space` asks Herdr who is waiting at that moment instead of reading the map. `h` `j` `k` `l` open a popup that reads the other panes, and Herdr only changes focus when you leave it.
 
-Everything goes through Herdr's public plugin API.
+The stock plugin uses Herdr's public plugin API.
+
+### Moving across machines
+
+The [optional 0.9.5 client](client/README.md) assigns keys in sidebar order across online machines. It uses the machine and pane ID together, so identical IDs on two machines are safe. Direct jumps, `j` and `k`, and `space` can cross machines. `h` and `l` stay in the workspace you are previewing. The client handles rapid keystrokes while it loads the preview. Focus changes only on `esc` or `enter`. Only the local machine needs the plugin.
 
 ## Good to know
 
 - **Tab labels are real tab names.** Herdr has no other way for a plugin to write in the tab bar, so `logs` becomes `w logs`, and scripts that look up tabs by name will see that. Uninstalling restores your names. Tabs you never named keep their number as a fixed name.
 - **Titles that say nothing are skipped.** A branched Claude Code session keeps an old prompt as its title, and some agents show their command line. Such tabs get the folder's name.
 - **Don't combine it with another plugin that renames tabs.** They will overwrite each other. To leave tab names alone, set `tabs = ""` and `name_tabs = false`; agents keep their keys.
-- **Labels follow the sidebar's "spaces" order.** With `agent_panel_sort = "priority"`, the rows move around but each agent keeps its key.
-- **One machine at a time.** Agents on machines connected over SSH are not labeled by your local homerow.
+- **With one machine, keys follow "spaces" order.** With multiple machines in the optional client, labels and targets move together when you sort the sidebar or a machine goes offline. Remote tab keys appear only in your local client.
 - **An agent's new title** shows up in the tab bar at the next event, such as the agent finishing or you switching tabs.
 
 ## Development
