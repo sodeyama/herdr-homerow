@@ -1,0 +1,224 @@
+--- a/src/client/shell/agent_sidebar.rs
++++ b/src/client/shell/agent_sidebar.rs
+@@ -241,7 +241,7 @@
+ ) -> Vec<AgentRow> {
+     ordered_agent_pane_ids(snapshot, config.agent_panel_sort)
+         .into_iter()
+-        .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine))
++        .filter_map(|pane_id| agent_row(snapshot, &pane_id, config, machine, None))
+         .collect()
+ }
+
+@@ -250,6 +250,7 @@
+     pane_id: &str,
+     config: &ClientShellConfig,
+     machine: Option<&str>,
++    homerow_label: Option<&str>,
+ ) -> Option<AgentRow> {
+     let agent = snapshot
+         .agents
+@@ -283,7 +284,14 @@
+         .iter()
+         .cloned()
+         .collect::<HashMap<_, _>>();
+-    let tokens = agent.tokens.iter().cloned().collect::<HashMap<_, _>>();
++    let mut tokens = agent.tokens.iter().cloned().collect::<HashMap<_, _>>();
++    if let Some(label) = homerow_label {
++        if label.is_empty() {
++            tokens.remove("homerow");
++        } else {
++            tokens.insert("homerow".to_owned(), label.to_owned());
++        }
++    }
+     let state_text = labels
+         .get(status_text(agent.agent_status))
+         .map(String::as_str)
+--- a/src/client/shell/config.rs
++++ b/src/client/shell/config.rs
+@@ -112,6 +112,13 @@
+ impl ClientShellConfig {
+     pub(crate) fn from_config(config: &Config) -> Self {
+         let theme_runtime = crate::app::client_theme_runtime_from_config(config);
++        let keybinds = config
++            .live_keybinds_with_diagnostics()
++            .map(|(keybinds, _diagnostics)| keybinds)
++            .unwrap_or_else(|_diagnostics| LiveKeybindConfig {
++                prefix: config.prefix_keys(),
++                keybinds: config.keybinds(),
++            });
+         Self {
+             sidebar_width: config.ui.sidebar_width,
+             sidebar_min_width: config.ui.sidebar_min_width,
+@@ -135,13 +142,8 @@
+             theme_name: theme_runtime.manual_name.clone(),
+             theme_runtime,
+             palette: crate::app::client_palette_from_config(config),
+-            keybinds: config
+-                .live_keybinds_with_diagnostics()
+-                .map(|(keybinds, _diagnostics)| keybinds)
+-                .unwrap_or_else(|_diagnostics| LiveKeybindConfig {
+-                    prefix: config.prefix_keys(),
+-                    keybinds: config.keybinds(),
+-                }),
++            homerow: homerow::Bindings::new(&keybinds.keybinds),
++            keybinds,
+             local_keys: config.keys.clone(),
+             keybinding_source: ClientShellKeybindingSource::Local,
+             prompt_new_tab_name: config.ui.prompt_new_tab_name,
+@@ -321,6 +323,7 @@
+             match config.live_keybinds_with_diagnostics() {
+                 Ok((mut keybinds, keybind_diagnostics)) => {
+                     self.local_keys = config.keys.clone();
++                    self.homerow = homerow::Bindings::new(&keybinds.keybinds);
+                     if self.keybinding_source == ClientShellKeybindingSource::RemoteLocal {
+                         keybinds.keybinds.custom_commands.clear();
+                     }
+--- a/src/client/shell/endpoint_agents.rs
++++ b/src/client/shell/endpoint_agents.rs
+@@ -134,28 +134,7 @@
+     active_endpoint_id: &ClientEndpointId,
+     config: &ClientShellConfig,
+ ) -> Vec<EndpointAgentRow> {
+-    let mut rendered_rows = endpoints
+-        .iter()
+-        .filter_map(|endpoint| {
+-            endpoint.snapshot.as_deref().map(|snapshot| {
+-                snapshot
+-                    .agents
+-                    .iter()
+-                    .filter_map(|agent| {
+-                        super::agent_sidebar::agent_row(
+-                            snapshot,
+-                            &agent.pane_id,
+-                            config,
+-                            Some(&endpoint.label),
+-                        )
+-                    })
+-                    .map(|agent| ((endpoint.endpoint_id.clone(), agent.pane_id.clone()), agent))
+-                    .collect::<Vec<_>>()
+-            })
+-        })
+-        .flatten()
+-        .collect::<HashMap<_, _>>();
+-
++    let mut online = 0;
+     super::aggregate_navigation::aggregate_agent_rows(
+         endpoints,
+         active_endpoint_id,
+@@ -163,8 +142,19 @@
+     )
+     .into_iter()
+     .filter_map(|row| {
+-        let key = (row.endpoint.endpoint_id.clone(), row.agent.pane_id.clone());
+-        let mut agent = rendered_rows.remove(&key)?;
++        // 表示と選択を同じ一覧から決め、再接続中の行にはキーを付けない。
++        let index = (!row.endpoint.stale()).then(|| {
++            let index = online;
++            online += 1;
++            index
++        });
++        let mut agent = super::agent_sidebar::agent_row(
++            row.endpoint.snapshot,
++            &row.agent.pane_id,
++            config,
++            Some(row.endpoint.label),
++            config.homerow.agent_label(index),
++        )?;
+         agent.focused &= row.endpoint.endpoint_id == active_endpoint_id;
+         Some(EndpointAgentRow {
+             endpoint_id: row.endpoint.endpoint_id.clone(),
+--- a/src/client/shell/input.rs
++++ b/src/client/shell/input.rs
+@@ -697,6 +697,11 @@
+                     return self.focused_pane_id().map(ClientInputTarget::Pane);
+                 }
+                 if key.code == KeyCode::Esc {
++                    self.mode = return_mode;
++                    outcome.repaint = true;
++                    return None;
++                }
++                if self.homerow_prefix(key, outcome) {
+                     self.mode = return_mode;
+                     outcome.repaint = true;
+                     return None;
+--- a/src/client/shell/render.rs
++++ b/src/client/shell/render.rs
+@@ -315,6 +315,7 @@
+             layout.tab_bar,
+             snapshot,
+             config,
++            !state.active_endpoint_id.is_local(),
+             state.tab_scroll,
+             state.reveal_focused_tab,
+             state.tab_drag_insert_index,
+--- a/src/client/shell/state.rs
++++ b/src/client/shell/state.rs
+@@ -37,6 +37,7 @@
+     pub(super) palette: Palette,
+     pub(super) keybinds: LiveKeybindConfig,
+     pub(super) local_keys: crate::config::KeysConfig,
++    pub(super) homerow: homerow::Bindings,
+     pub(super) keybinding_source: ClientShellKeybindingSource,
+     pub(super) prompt_new_tab_name: bool,
+     pub(super) prompt_new_workspace_name: bool,
+--- a/src/client/shell/tabs.rs
++++ b/src/client/shell/tabs.rs
+@@ -9,6 +9,7 @@
+     area: Rect,
+     snapshot: &ClientShellSnapshot,
+     config: &ClientShellConfig,
++    remote: bool,
+     tab_scroll: &mut usize,
+     reveal_focused_tab: &mut bool,
+     tab_drag_insert_index: Option<usize>,
+@@ -21,10 +22,19 @@
+         .iter()
+         .filter(|tab| Some(tab.workspace_id.as_str()) == snapshot.focused_workspace_id.as_deref())
+         .collect::<Vec<_>>();
++    let label_for = |index, tab: &ClientShellTab| {
++        let label = tab_label(tab);
++        if remote {
++            config.homerow.tab_label(index, label)
++        } else {
++            label
++        }
++    };
+     let desired_widths = tabs
+         .iter()
+-        .map(|tab| {
+-            let label = tab_label(tab);
++        .enumerate()
++        .map(|(index, tab)| {
++            let label = label_for(index, tab);
+             display_width(&label).saturating_add(4).max(MIN_TAB_WIDTH)
+         })
+         .collect::<Vec<_>>();
+@@ -92,7 +102,7 @@
+     let mut first_visible = None;
+     let mut last_visible = None;
+     for (index, tab) in tabs.iter().enumerate().skip(*tab_scroll) {
+-        let name = tab_label(tab);
++        let name = label_for(index, tab);
+         let desired = desired_widths[index];
+         let remaining = tab_right.saturating_sub(x);
+         let width = desired.min(remaining);
+--- a/src/client/shell/tests/endpoints.rs
++++ b/src/client/shell/tests/endpoints.rs
+@@ -1,4 +1,7 @@
+ use super::*;
++
++#[path = "../homerow/tests.rs"]
++mod homerow_tests;
+
+ #[path = "workspace_navigation.rs"]
+ mod workspace_navigation;
+--- a/src/client/shell.rs
++++ b/src/client/shell.rs
+@@ -19,6 +19,7 @@
+ pub(super) use endpoints::*;
+ mod global_menu;
+ mod graphics;
++mod homerow;
+ mod input;
+ mod input_source;
+ mod link_hover;
