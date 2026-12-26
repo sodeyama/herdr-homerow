@@ -2,6 +2,7 @@
 use super::*;
 use crate::config::{ActionKeybinds, CustomCommandAction, Keybinds};
 use crate::input::{KeybindAction, TerminalKey};
+mod links;
 mod menu;
 mod movement;
 mod preview;
@@ -21,6 +22,7 @@ enum Jump {
     Waiting,
     Help,
     Reach(&'static str),
+    Links,
 }
 
 #[derive(Default)]
@@ -53,14 +55,13 @@ impl Bindings {
                     .help
                     .push(menu::entry(&command.bindings, description));
                 let action = match name {
-                    "compact" => "compact",
-                    "say" => "say",
-                    "delegate" => "delegate",
+                    "compact" => Jump::Reach("compact"),
+                    "say" => Jump::Reach("say"),
+                    "delegate" => Jump::Reach("delegate"),
+                    "open" => Jump::Links,
                     _ => continue,
                 };
-                result
-                    .shortcuts
-                    .push((command.bindings.clone(), Jump::Reach(action)));
+                result.shortcuts.push((command.bindings.clone(), action));
                 continue;
             }
             let Some(id) = command.command.strip_prefix("sodeyama.homerow.") else {
@@ -178,7 +179,8 @@ impl ClientShellState {
             if crate::input::resolve_prefix_binding(&self.config.keybinds.keybinds, key).is_some() {
                 return None;
             }
-            lookup(alias).filter(|j| matches!(j, Jump::Help | Jump::Reach(_) | Jump::Waiting))
+            lookup(alias)
+                .filter(|j| matches!(j, Jump::Help | Jump::Reach(_) | Jump::Links | Jump::Waiting))
         }) else {
             return false;
         };
@@ -188,7 +190,8 @@ impl ClientShellState {
             Jump::Reach(action) if !self.active_endpoint_id.is_local() => {
                 self.homerow_popup(action)
             }
-            Jump::Help | Jump::Reach(_) => {
+            Jump::Links if !self.active_endpoint_id.is_local() => self.homerow_links(),
+            Jump::Help | Jump::Reach(_) | Jump::Links => {
                 if exact.is_some() {
                     return false;
                 }

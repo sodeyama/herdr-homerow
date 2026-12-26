@@ -4,9 +4,10 @@ use ratatui::widgets::{Clear, Widget};
 
 #[derive(Debug)]
 pub(in crate::client::shell) struct Menu {
-    title: String,
-    lines: Vec<String>,
-    index: usize,
+    pub(super) title: String,
+    pub(super) lines: Vec<String>,
+    pub(super) index: usize,
+    pub(super) links: Option<movement::Target>,
 }
 
 pub(super) fn entry(keys: &ActionKeybinds, name: &str) -> String {
@@ -55,6 +56,7 @@ impl ClientShellState {
             title: format!("Press {}, then:", keys.primary_prefix_label()),
             lines,
             index: 0,
+            links: None,
         }));
     }
 
@@ -73,6 +75,7 @@ impl ClientShellState {
             KeyCode::Up | KeyCode::Char('k' | 'ｋ') => {
                 menu.index = menu.index.saturating_sub(1);
             }
+            _ if menu.links.is_some() => self.follow_homerow_link(key, outcome),
             _ => self.overlay = None,
         }
         outcome.repaint = true;
@@ -96,15 +99,33 @@ impl ClientShellState {
         let body = Style::default().fg(palette.text);
         render::put_text(buffer, area.x, area.y, area.width, &menu.title, title);
         let height = usize::from(area.height.saturating_sub(2));
-        let first = menu.index.min(menu.lines.len().saturating_sub(height));
+        let links = menu.links.is_some();
+        let offset = if links {
+            menu.index.saturating_sub(height / 2)
+        } else {
+            menu.index
+        };
+        let first = offset.min(menu.lines.len().saturating_sub(height));
         for (i, line) in menu.lines.iter().skip(first).take(height).enumerate() {
+            let label;
+            let line = if links {
+                let key = links::KEYS.chars().nth(first + i).unwrap_or(' ');
+                label = format!("[{key}] {line}");
+                &label
+            } else {
+                line
+            };
             render::put_text(
                 buffer,
                 area.x,
                 area.y + 1 + i as u16,
                 area.width,
                 line,
-                body,
+                if links && first + i == menu.index {
+                    title
+                } else {
+                    body
+                },
             );
         }
         if area.height > 1 {
@@ -113,7 +134,11 @@ impl ClientShellState {
                 area.x,
                 area.bottom() - 1,
                 area.width,
-                "j/k scroll · esc close",
+                if links {
+                    "enter open · tab remote files · esc close"
+                } else {
+                    "j/k scroll · esc close"
+                },
                 title,
             );
         }

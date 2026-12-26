@@ -59,6 +59,11 @@ case "$script" in
 esac
 """)
     ssh.chmod(0o700)
+    # ブラウザーは起動せず、選んだ URL と起動先だけを確認する。
+    for name in ("open", "xdg-open"):
+        opener = local.root / name
+        opener.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/opened\"\n")
+        opener.chmod(0o700)
     local.env["PATH"] = str(local.root) + os.pathsep + local.env["PATH"]
     return folder / "endpoint-selection.json"
 
@@ -143,13 +148,54 @@ class Machines(unittest.TestCase):
             self.check_screen("REMOTE-11")
             self.check_focus(self.remote, self.v)
 
-    @unittest.skipUnless(REACH, "HERDR_REACH_DIR に herdr-reach を指定してください")
-    def test_remote_reach(self):
+    def test_remote_links(self):
+        self.send("\x02v")
+        self.check_focus(self.remote, self.v)
+        for pane, url in ((self.b, "https://other.invalid"), (self.v, "https://example.invalid/a?x=1")):
+            self.remote.run("pane", "send-text", pane, f"echo '{url}'")
+            self.remote.run("pane", "send-keys", pane, "enter")
+        self.check_screen(url, "https://other.invalid")
+        opened = self.local.root / "opened"
+        for key in (".", "．", "。"):
+            self.send("\x02" + key)
+            self.check_screen("Open which link or file?", "[a] " + url)
+            self.assertNotIn("other.invalid", self.local.screen())
+            self.send("\x1b")
+            self.check_screen("REMOTE-11")
+            self.assertFalse(opened.exists())
+        self.send("\x02。ａ")
+        self.assertTrue(self.local.wait(opened.exists))
+        self.assertEqual(opened.read_text().splitlines(), [url])
+        self.assertFalse((self.remote.root / "opened").exists())
+        self.check_focus(self.remote, self.v)
+
+    def link_remote(self):
         from prepare_remote import prepare
 
         package = self.remote.root / "plugin-package"
         prepare(Path(REACH), package)
         self.remote.run("plugin", "link", str(package))
+
+    @unittest.skipUnless(REACH, "HERDR_REACH_DIR に herdr-reach を指定してください")
+    def test_remote_files(self):
+        self.link_remote()
+        self.send("\x02v")
+        self.check_focus(self.remote, self.v)
+        (self.remote.root / "Remote" / "sample.md").write_text("REMOTE-TEXT\n")
+        self.remote.run("pane", "send-text", self.v, "echo sample.md")
+        self.remote.run("pane", "send-keys", self.v, "enter")
+        self.check_screen("sample.md")
+        self.send("\x02.")
+        self.check_screen("Remote files", "[a] sample.md")
+        self.send("ａ")
+        self.check_screen("REMOTE-TEXT")
+        self.send("\x1b")
+        self.check_screen("REMOTE-11")
+        self.assertFalse((self.local.root / "opened").exists())
+
+    @unittest.skipUnless(REACH, "HERDR_REACH_DIR に herdr-reach を指定してください")
+    def test_remote_reach(self):
+        self.link_remote()
         config = self.remote.root / "herdr/plugins/config/sodeyama.homerow.remote/config.toml"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text('[[delegate.agents]]\nname = "Test"\ncommand = "false"\n')
