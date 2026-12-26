@@ -2,11 +2,16 @@
 use super::*;
 use crate::config::{ActionKeybinds, CustomCommandAction, Keybinds};
 use crate::input::{KeybindAction, TerminalKey};
+mod movement;
+mod preview;
+pub(super) use movement::Preview;
+use movement::Step;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Jump {
     Agent(usize),
     Tab(usize),
+    Move(Step),
 }
 
 #[derive(Default)]
@@ -21,6 +26,14 @@ impl Bindings {
         let mut result = Self::default();
         // サーバーの公開するコマンド ID は接続先ごとに異なる。ローカルの解決済み設定だけを読む。
         for command in &keys.custom_commands {
+            if command.action == CustomCommandAction::Popup {
+                if let Some(step) = Step::from_popup(&command.command) {
+                    result
+                        .shortcuts
+                        .push((command.bindings.clone(), Jump::Move(step)));
+                }
+                continue;
+            }
             if command.action != CustomCommandAction::PluginAction {
                 continue;
             }
@@ -109,9 +122,7 @@ impl ClientShellState {
         key: &TerminalKey,
         outcome: &mut ClientShellInput,
     ) -> bool {
-        if self.config.keybinding_source != ClientShellKeybindingSource::Local
-            || !self.multi_endpoint_active()
-        {
+        if self.config.keybinding_source != ClientShellKeybindingSource::Local {
             return false;
         }
         let Some(jump) = self
@@ -124,6 +135,8 @@ impl ClientShellState {
             return false;
         };
         match jump {
+            Jump::Move(step) => self.move_homerow(step),
+            _ if !self.multi_endpoint_active() => return false,
             Jump::Agent(index) => {
                 self.handle_endpoint_navigation(KeybindAction::FocusAgent(index), outcome);
             }

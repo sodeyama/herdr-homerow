@@ -6,6 +6,12 @@ fn homerow_state() -> (ClientShellState, ClientEndpointId) {
         r#"
         [keys]
         switch_tab = "prefix+alt+1..9"
+        next_workspace = "prefix+alt+j"
+        previous_workspace = "prefix+alt+k"
+        focus_pane_left = "prefix+alt+h"
+        focus_pane_right = "prefix+alt+l"
+        [experimental]
+        switch_ascii_input_source_in_prefix = true
         [ui.sidebar.agents]
         rows = [["state_icon", {token = "$homerow"}, "machine", "workspace"], ["agent"]]
         [[keys.command]]
@@ -20,6 +26,22 @@ fn homerow_state() -> (ClientShellState, ClientEndpointId) {
         key = ["prefix+a", "prefix+ａ"]
         type = "plugin_action"
         command = "sodeyama.homerow.agent-10"
+        [[keys.command]]
+        key = ["prefix+j", "prefix+ｊ"]
+        type = "popup"
+        command = "exec python3 /tmp/sodeyama.homerow/homerow.py move next-agent"
+        [[keys.command]]
+        key = ["prefix+k", "prefix+ｋ"]
+        type = "popup"
+        command = "exec python3 /tmp/sodeyama.homerow/homerow.py move previous-agent"
+        [[keys.command]]
+        key = ["prefix+l", "prefix+ｌ"]
+        type = "popup"
+        command = "exec python3 /tmp/sodeyama.homerow/homerow.py move next-tab"
+        [[keys.command]]
+        key = ["prefix+h", "prefix+ｈ"]
+        type = "popup"
+        command = "exec python3 /tmp/sodeyama.homerow/homerow.py move previous-tab"
     "#,
     )
     .unwrap();
@@ -73,4 +95,37 @@ fn homerow_labels_and_jumps_include_remote_but_not_stale_agents() {
     assert!(state.activate_endpoint_projection(&ClientEndpointId::Local));
     state.set_endpoint_status(&remote, ClientEndpointStatus::Online);
     assert!(label(&mut state, &remote, "pane_2").contains("[a]"));
+}
+
+#[test]
+fn homerow_fast_move_waits_for_confirmation_and_holds_ascii_until_then() {
+    let (mut state, remote) = homerow_state();
+    let result = keys(&mut state, "\x02ｋk");
+    assert!(result.actions.is_empty() && result.requests.is_empty());
+    assert_eq!(state.take_input_source_changes(), vec![true]);
+    assert_eq!(state.active_endpoint_id, ClientEndpointId::Local);
+    assert!(label(&mut state, &remote, "pane_7").contains("▶"));
+    let result = keys(&mut state, "ｊ\r");
+    assert_eq!(state.take_input_source_changes(), vec![false]);
+    assert!(matches!(result.actions.as_slice(),
+        [ClientShellAction::ActivateEndpoint { endpoint_id, target: Some(ClientEndpointFocusTarget::Pane(pane)) }]
+        if endpoint_id == &remote && pane == "pane_8"));
+}
+
+#[test]
+fn homerow_cancel_and_endpoint_reboot_cannot_focus_another_pane() {
+    let (mut state, remote) = homerow_state();
+    for cancel in ["q", "ｑ"] {
+        let result = keys(&mut state, &format!("\x02kｋ{cancel}"));
+        assert!(result.actions.is_empty() && result.requests.is_empty());
+        assert!(state.overlay.is_none());
+        assert_eq!(state.agent_scroll, 0);
+    }
+    keys(&mut state, "\x02k");
+    let mut next = state.endpoints[1].snapshot.clone().unwrap();
+    next.boot_id = "new".into();
+    state.set_endpoint_snapshot(&remote, next);
+    let result = keys(&mut state, "\x1b");
+    assert!(result.actions.is_empty() && result.requests.is_empty());
+    assert!(state.overlay.is_none());
 }

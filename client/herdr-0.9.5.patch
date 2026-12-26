@@ -33,6 +33,21 @@
      let state_text = labels
          .get(status_text(agent.agent_status))
          .map(String::as_str)
+--- a/src/client/shell/composition.rs
++++ b/src/client/shell/composition.rs
+@@ -644,7 +644,11 @@
+         }
+         if let Some(overlay) = self.overlay.as_ref() {
+             let mut composed = frame.to_ratatui_buffer()?;
+-            let cursor = if let ClientShellOverlay::ContextMenu(menu) = overlay {
++            let cursor = if let ClientShellOverlay::Homerow(preview) = overlay {
++                self.render_homerow(&mut composed, layout.pane_surface, preview);
++                occlusion.cover(layout.pane_surface);
++                None
++            } else if let ClientShellOverlay::ContextMenu(menu) = overlay {
+                 let rendered =
+                     render::render_context_menu(&mut composed, menu, &self.config.palette)?;
+                 occlusion.cover(rendered.area);
 --- a/src/client/shell/config.rs
 +++ b/src/client/shell/config.rs
 @@ -112,6 +112,13 @@
@@ -141,6 +156,42 @@
                      self.mode = return_mode;
                      outcome.repaint = true;
                      return None;
+--- a/src/client/shell/input_source.rs
++++ b/src/client/shell/input_source.rs
+@@ -6,6 +6,7 @@
+             return matches!(
+                 overlay,
+                 ClientShellOverlay::ConfirmClose(_)
++                    | ClientShellOverlay::Homerow(_)
+                     | ClientShellOverlay::Help(_)
+                     | ClientShellOverlay::Navigator(_)
+                     | ClientShellOverlay::WorktreeRemove(_)
+--- a/src/client/shell/overlay_input.rs
++++ b/src/client/shell/overlay_input.rs
+@@ -477,6 +477,10 @@
+     ) {
+         use crossterm::event::KeyModifiers;
+
++        if matches!(self.overlay, Some(ClientShellOverlay::Homerow(_))) {
++            self.homerow_key(key, outcome);
++            return;
++        }
+         if matches!(self.overlay, Some(ClientShellOverlay::Onboarding)) {
+             if matches!(
+                 key.code,
+--- a/src/client/shell/overlays.rs
++++ b/src/client/shell/overlays.rs
+@@ -79,7 +79,9 @@
+         ClientShellOverlay::WorktreeRemove(v) => {
+             worktree_overlays::render_worktree_remove_overlay(b, v, p)
+         }
+-        ClientShellOverlay::ContextMenu(_) | ClientShellOverlay::GlobalMenu(_) => None,
++        ClientShellOverlay::ContextMenu(_)
++        | ClientShellOverlay::GlobalMenu(_)
++        | ClientShellOverlay::Homerow(_) => None,
+     }
+ }
+
 --- a/src/client/shell/render.rs
 +++ b/src/client/shell/render.rs
 @@ -315,6 +315,7 @@
@@ -161,6 +212,30 @@
      pub(super) keybinding_source: ClientShellKeybindingSource,
      pub(super) prompt_new_tab_name: bool,
      pub(super) prompt_new_workspace_name: bool,
+@@ -278,6 +279,7 @@
+
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(super) enum ClientShellOverlayKind {
++    Homerow,
+     Onboarding,
+     ProductAnnouncement,
+     ReleaseNotes,
+@@ -581,6 +583,7 @@
+
+ #[derive(Debug)]
+ pub(super) enum ClientShellOverlay {
++    Homerow(homerow::Preview),
+     Onboarding,
+     ProductAnnouncement(crate::app::state::ProductAnnouncementState),
+     ReleaseNotes(crate::app::state::ReleaseNotesState),
+@@ -599,6 +602,7 @@
+ impl ClientShellOverlay {
+     pub(super) fn kind(&self) -> ClientShellOverlayKind {
+         match self {
++            Self::Homerow(_) => ClientShellOverlayKind::Homerow,
+             Self::Onboarding => ClientShellOverlayKind::Onboarding,
+             Self::ProductAnnouncement(_) => ClientShellOverlayKind::ProductAnnouncement,
+             Self::ReleaseNotes(_) => ClientShellOverlayKind::ReleaseNotes,
 --- a/src/client/shell/tabs.rs
 +++ b/src/client/shell/tabs.rs
 @@ -9,6 +9,7 @@
