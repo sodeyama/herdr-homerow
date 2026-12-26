@@ -130,16 +130,21 @@ class HerdrTest(unittest.TestCase):
         self.assertIn("logs", self.tab_label())
 
     def assert_sidebar(self, *expected):
-        def labels():
+        observed = ()
+
+        def matches():
+            nonlocal observed
             values = tuple(agent["tokens"].get("homerow") for agent in self.herdr.call("agent", "list")["agents"])
             # クライアント側のプレビューは他の画面と共有するメタデータを書き換えない。
             if values != expected and any(label.startswith("▶") for label in expected):
                 screen = self.herdr.screen()
-                return tuple("▶" + label if label and "▶" + label in screen else label for label in values)
-            return values
+                values = tuple("▶" + label if label and "▶" + label in screen else label for label in values)
+            observed = values
+            return observed == expected
 
-        self.herdr.wait(lambda: labels() == expected)
-        self.assertEqual(labels(), expected)
+        # screen() は端末の大きさを変えるため、判定に使った画面をそのまま検査する。
+        self.herdr.wait(matches)
+        self.assertEqual(observed, expected)
 
     def tab_label(self):
         focused = self.herdr.focused()

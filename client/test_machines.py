@@ -96,8 +96,14 @@ class Machines(unittest.TestCase):
         self.assertIn(self.v, panes)
         self.local.action("setup")
         self.local.run("agent", "focus", self.x)
-        self.assertTrue(self.local.wait(lambda: "[b]" in self.local.screen()))
-        self.assertIn("[v]", self.local.screen())
+        self.check_screen("[v]", "[b]")
+
+    def check_screen(self, *labels):
+        def matches():
+            screen = self.local.screen()
+            return all(label in screen for label in labels)
+
+        self.assertTrue(self.local.wait(matches), f"画面にそろわない表示 {labels}")
 
     def stop_server(self, process):
         if self.local.pid:
@@ -129,9 +135,7 @@ class Machines(unittest.TestCase):
 
         for keys in ("jj", "ｊｊ", "jｊ"):
             self.send("\x02" + keys)
-            screen = self.local.screen()
-            self.assertIn("▶[b]", screen)
-            self.assertTrue(self.local.wait(lambda: "REMOTE-12" in self.local.screen()))
+            self.check_screen("▶[b]", "REMOTE-12")
             self.check_focus(self.local, self.x)
             self.send("ｑ")
             self.check_focus(self.local, self.x)
@@ -141,8 +145,7 @@ class Machines(unittest.TestCase):
         self.send("\x02ｗ")
         self.check_focus(self.remote, self.logs)
         self.send("\x02ｈ")
-        self.assertTrue(self.local.wait(lambda: "REMOTE-12" in self.local.screen()))
-        self.assertIn("▶[b]", self.local.screen())
+        self.check_screen("▶[b]", "REMOTE-12")
         self.send("\x1b")
         self.check_focus(self.remote, self.b)
         self.send("\x02ｊ\r")
