@@ -4,15 +4,18 @@ use crate::config::{ActionKeybinds, CustomCommandAction, Keybinds};
 use crate::input::{KeybindAction, TerminalKey};
 mod movement;
 mod preview;
+mod waiting;
 pub(super) use movement::Preview;
 use movement::Step;
 pub(super) use preview::Reader;
+pub(super) use waiting::Stop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Jump {
     Agent(usize),
     Tab(usize),
     Move(Step),
+    Waiting,
 }
 
 #[derive(Default)]
@@ -41,6 +44,12 @@ impl Bindings {
             let Some(id) = command.command.strip_prefix("sodeyama.homerow.") else {
                 continue;
             };
+            if id == "next-waiting" {
+                result
+                    .shortcuts
+                    .push((command.bindings.clone(), Jump::Waiting));
+                continue;
+            }
             let Some((kind, position)) = id.split_once('-') else {
                 continue;
             };
@@ -126,6 +135,14 @@ impl ClientShellState {
         if self.config.keybinding_source != ClientShellKeybindingSource::Local {
             return false;
         }
+        // 全角スペースは設定ファイルのキー名にすると Herdr が末尾で取り除く。
+        let space;
+        let key = if key.code == KeyCode::Char('　') {
+            space = TerminalKey::new(KeyCode::Char(' '), key.modifiers);
+            &space
+        } else {
+            key
+        };
         let Some(jump) = self
             .config
             .homerow
@@ -138,6 +155,7 @@ impl ClientShellState {
         match jump {
             Jump::Move(step) => self.move_homerow(step),
             _ if !self.multi_endpoint_active() => return false,
+            Jump::Waiting => self.homerow_waiting(outcome),
             Jump::Agent(index) => {
                 self.handle_endpoint_navigation(KeybindAction::FocusAgent(index), outcome);
             }

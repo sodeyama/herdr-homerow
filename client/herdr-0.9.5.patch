@@ -246,19 +246,21 @@
              Self::Onboarding => ClientShellOverlayKind::Onboarding,
              Self::ProductAnnouncement(_) => ClientShellOverlayKind::ProductAnnouncement,
              Self::ReleaseNotes(_) => ClientShellOverlayKind::ReleaseNotes,
-@@ -884,6 +888,7 @@
+@@ -884,6 +888,8 @@
      pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
      pub(super) workspace_scroll: usize,
      pub(super) agent_scroll: usize,
 +    pub(super) homerow_reader: homerow::Reader,
++    pub(super) homerow_stop: Option<homerow::Stop>,
      pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
      pub(super) tab_scroll: usize,
      pub(super) mobile_switcher_scroll: usize,
-@@ -1058,6 +1063,7 @@
+@@ -1058,6 +1064,8 @@
              remote_collapsed_groups,
              workspace_scroll: 0,
              agent_scroll: 0,
 +            homerow_reader: Default::default(),
++            homerow_stop: None,
              pending_agent_reveal: None,
              tab_scroll: 0,
              mobile_switcher_scroll: 0,

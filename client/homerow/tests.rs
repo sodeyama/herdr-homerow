@@ -27,6 +27,10 @@ fn homerow_state() -> (ClientShellState, ClientEndpointId) {
         type = "plugin_action"
         command = "sodeyama.homerow.agent-10"
         [[keys.command]]
+        key = "prefix+space"
+        type = "plugin_action"
+        command = "sodeyama.homerow.next-waiting"
+        [[keys.command]]
         key = ["prefix+j", "prefix+ｊ"]
         type = "popup"
         command = "exec python3 /tmp/sodeyama.homerow/homerow.py move next-agent"
@@ -128,4 +132,25 @@ fn homerow_cancel_and_endpoint_reboot_cannot_focus_another_pane() {
     let result = keys(&mut state, "\x1b");
     assert!(result.actions.is_empty() && result.requests.is_empty());
     assert!(state.overlay.is_none());
+}
+
+#[test]
+fn homerow_waiting_prefers_questions_and_skips_current_or_offline() {
+    let (mut state, remote) = homerow_state();
+    state.endpoints[0].snapshot.as_mut().unwrap().agents[1].agent_status = AgentStatus::Done;
+    state.endpoints[1].snapshot.as_mut().unwrap().agents[0].agent_status = AgentStatus::Blocked;
+    for key in ["\x02 ", "\x02　"] {
+        let result = keys(&mut state, key);
+        assert!(matches!(result.actions.as_slice(),
+            [ClientShellAction::ActivateEndpoint { endpoint_id, target: Some(ClientEndpointFocusTarget::Pane(pane)) }]
+            if endpoint_id == &remote && pane == "pane_1"));
+    }
+    state.set_endpoint_status(&remote, ClientEndpointStatus::Reconnecting);
+    let result = keys(&mut state, "\x02 ");
+    assert!(matches!(result.actions.as_slice(),
+        [ClientShellAction::ActivateEndpoint { endpoint_id: ClientEndpointId::Local, target: Some(ClientEndpointFocusTarget::Pane(pane)) }]
+        if pane == "pane_2"));
+    state.endpoints[0].snapshot.as_mut().unwrap().agents[1].agent_status = AgentStatus::Idle;
+    state.endpoints[0].snapshot.as_mut().unwrap().agents[0].agent_status = AgentStatus::Blocked;
+    assert!(keys(&mut state, "\x02 ").actions.is_empty());
 }
