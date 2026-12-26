@@ -5,6 +5,7 @@ use crate::input::{KeybindAction, TerminalKey};
 mod menu;
 mod movement;
 mod preview;
+mod reach;
 mod waiting;
 pub(super) use menu::Menu;
 pub(super) use movement::Preview;
@@ -19,6 +20,7 @@ enum Jump {
     Move(Step),
     Waiting,
     Help,
+    Reach(&'static str),
 }
 
 #[derive(Default)]
@@ -50,6 +52,16 @@ impl Bindings {
                 result
                     .help
                     .push(menu::entry(&command.bindings, description));
+                let action = match name {
+                    "compact" => "compact",
+                    "say" => "say",
+                    "delegate" => "delegate",
+                    _ => continue,
+                };
+                result
+                    .shortcuts
+                    .push((command.bindings.clone(), Jump::Reach(action)));
+                continue;
             }
             let Some(id) = command.command.strip_prefix("sodeyama.homerow.") else {
                 continue;
@@ -151,27 +163,42 @@ impl ClientShellState {
         if self.config.keybinding_source != ClientShellKeybindingSource::Local {
             return false;
         }
-        // 全角スペースは設定ファイルのキー名にすると Herdr が末尾で取り除く。
-        let space;
-        let key = if key.code == KeyCode::Char('　') {
-            space = TerminalKey::new(KeyCode::Char(' '), key.modifiers);
-            &space
-        } else {
-            key
+        let lookup = |key: &TerminalKey| {
+            self.config
+                .homerow
+                .shortcuts
+                .iter()
+                .find_map(|(keys, jump)| keys.matches_prefix_key(key).then_some(*jump))
         };
-        let Some(jump) = self
-            .config
-            .homerow
-            .shortcuts
-            .iter()
-            .find_map(|(keys, jump)| keys.matches_prefix_key(key).then_some(*jump))
-        else {
+        // 明示的に割り当てた全角キーを優先する。通常の文字入力には触れない。
+        let alias = reach::ascii_alias(key);
+        let exact = lookup(key);
+        let Some(jump) = exact.or_else(|| {
+            let alias = alias.as_ref()?;
+            if crate::input::resolve_prefix_binding(&self.config.keybinds.keybinds, key).is_some() {
+                return None;
+            }
+            lookup(alias).filter(|j| matches!(j, Jump::Help | Jump::Reach(_) | Jump::Waiting))
+        }) else {
             return false;
         };
         match jump {
             Jump::Move(step) => self.move_homerow(step),
             Jump::Help if !self.active_endpoint_id.is_local() => self.homerow_help(),
-            Jump::Help => return false,
+            Jump::Reach(action) if !self.active_endpoint_id.is_local() => {
+                self.homerow_popup(action)
+            }
+            Jump::Help | Jump::Reach(_) => {
+                if exact.is_some() {
+                    return false;
+                }
+                let Some(binding) = alias.as_ref().and_then(|key| {
+                    crate::input::resolve_prefix_binding(&self.config.keybinds.keybinds, key)
+                }) else {
+                    return false;
+                };
+                self.record_binding(binding, outcome);
+            }
             _ if !self.multi_endpoint_active() => return false,
             Jump::Waiting => self.homerow_waiting(outcome),
             Jump::Agent(index) => {

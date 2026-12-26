@@ -14,6 +14,7 @@ from sandbox import CONFIG, Sandbox
 
 BINARY = os.environ.get("HERDR_BIN")
 REMOTE = os.environ.get("HERDR_REMOTE_BIN", BINARY)
+REACH = os.environ.get("HERDR_REACH_DIR")
 PROFILE = "0123456789abcdef0123456789abcdef"
 LOCAL_CONFIG = CONFIG + """
 [experimental]
@@ -25,6 +26,12 @@ next_agent = "prefix+down"
 [ui.sidebar.agents]
 rows = [["state_icon", "machine", "workspace"], ["agent"]]
 """
+REACH_KEYS = "".join(f"""
+[[keys.command]]
+key = "prefix+{key}"
+type = "plugin_action"
+command = "sodeyama.reach.{action}"
+""" for key, action in ((",", "say"), ("0", "delegate"), ("m", "compact"), (".", "open")))
 
 
 def connect(local, remote):
@@ -61,7 +68,7 @@ class Machines(unittest.TestCase):
     def setUp(self):
         self.remote = Sandbox(REMOTE)
         self.addCleanup(self.remote.close)
-        self.local = Sandbox(BINARY, LOCAL_CONFIG, rows=140)
+        self.local = Sandbox(BINARY, LOCAL_CONFIG + REACH_KEYS, rows=140)
         self.addCleanup(self.local.close)
         self.selection = connect(self.local, self.remote)
         self.remote.start()
@@ -129,12 +136,42 @@ class Machines(unittest.TestCase):
     def test_remote_help(self):
         self.send("\x02v")
         self.check_focus(self.remote, self.v)
-        for key in ("/", "／"):
+        for key in ("/", "／", "・"):
             self.send("\x02" + key)
             self.check_screen("agents, in sidebar order", "tabs of this workspace", "this overview")
             self.send("ｊｋ\x1b")
             self.check_screen("REMOTE-11")
             self.check_focus(self.remote, self.v)
+
+    @unittest.skipUnless(REACH, "HERDR_REACH_DIR に herdr-reach を指定してください")
+    def test_remote_reach(self):
+        from prepare_remote import prepare
+
+        package = self.remote.root / "plugin-package"
+        prepare(Path(REACH), package)
+        self.remote.run("plugin", "link", str(package))
+        config = self.remote.root / "herdr/plugins/config/sodeyama.homerow.remote/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text('[[delegate.agents]]\nname = "Test"\ncommand = "false"\n')
+        self.remote.agent(self.b, "claude")
+        self.send("\x02v")
+        self.check_focus(self.remote, self.v)
+        for keys, labels in ((",，、", ("This session", "Agents ·", "[b] Remote")),
+                             ("mｍ", ("Compact", "mark · esc cancel")),
+                             ("0０", ("New agent for Remote", "Test"))):
+            for key in keys:
+                with self.subTest(key=key):
+                    self.send("\x02" + key)
+                    self.check_screen(*labels)
+                    self.send("\x1b")
+                    self.check_screen("REMOTE-11")
+                    self.check_focus(self.remote, self.v)
+                    self.assertEqual(self.local.focused()["pane_id"], self.x)
+        self.send("\x02、")
+        self.check_screen("[b] Remote")
+        self.send("ｂ")
+        self.check_focus(self.remote, self.b)
+        self.assertEqual(self.local.focused()["pane_id"], self.x)
 
     def test_machines(self):
         for key, endpoint, pane in (("ｖ", self.remote, self.v), ("b", self.remote, self.b),

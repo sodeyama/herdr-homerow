@@ -48,7 +48,11 @@ pub(super) struct Target {
 }
 
 impl Target {
-    fn new(shell: &ClientShellState, endpoint: &ClientEndpointId, pane: &str) -> Option<Self> {
+    pub(super) fn new(
+        shell: &ClientShellState,
+        endpoint: &ClientEndpointId,
+        pane: &str,
+    ) -> Option<Self> {
         Some(Self {
             endpoint: endpoint.clone(),
             boot: shell.endpoint_boot_id(endpoint)?.to_owned(),

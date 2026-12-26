@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub(in crate::client::shell) struct Reader {
     pending: Option<std::thread::JoinHandle<(Target, Option<Page>)>>,
+    pub(super) popup: Option<reach::Popup>,
 }
 
 struct Page {
@@ -18,7 +19,10 @@ struct Page {
     text: String,
 }
 
-fn read_pane(target: &Target) -> Option<Page> {
+pub(super) fn with_client<T>(
+    target: &Target,
+    send: impl FnOnce(ApiClient) -> Option<T>,
+) -> Option<T> {
     let bridge;
     let client = match &target.endpoint {
         ClientEndpointId::Local => ApiClient::local(),
@@ -40,6 +44,14 @@ fn read_pane(target: &Target) -> Option<Page> {
             ))
         }
     };
+    send(client)
+}
+
+fn read_pane(target: &Target) -> Option<Page> {
+    with_client(target, |client| pane_text(target, client))
+}
+
+fn pane_text(target: &Target, client: ApiClient) -> Option<Page> {
     let request = |method| {
         client
             .request_value_with_timeout(
@@ -117,6 +129,11 @@ impl ClientShellState {
                     redraw = true;
                 }
             }
+        }
+        // プレビューとポップアップは同じ接続先の API ソケットを同時に作れない。
+        if self.homerow_reader.popup.is_some() {
+            let busy = pending.is_some();
+            return self.tick_homerow_popup(now, busy) || redraw;
         }
         if let Some(ClientShellOverlay::Homerow(view)) = &mut self.overlay {
             if available && pending.is_none() && now >= view.refresh {
