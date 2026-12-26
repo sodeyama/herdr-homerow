@@ -19,12 +19,21 @@ def local_snapshot():
 
 
 def main():
-    # フォーカス変更や切断後の同名ペインへの誤操作を避ける。
+    # ポップアップを開くまでにフォーカスが移っていたら処理しない。
     expected = os.environ.get("HOMEROW_PANE")
     if not expected or expected != host.here():
         host.notify("homerow", "The selected pane changed. Please try again.")
         return 1
     action = os.environ["HERDR_PLUGIN_ENTRYPOINT_ID"]
+    if action == "files":
+        from files import open_files
+
+        try:
+            open_files(expected)
+        except (OSError, host.ReachError) as error:
+            host.notify("homerow", str(error))
+            return 1
+        return 0
     if action not in ("say", "compact", "delegate"):
         return 2
     reach.get_snapshot = local_snapshot

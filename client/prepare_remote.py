@@ -14,7 +14,7 @@ def prepare(reach, destination):
         raise ValueError("sodeyama.reach 0.1.0 を指定してください")
     files = {f"{name}.py": reach / f"{name}.py" for name in MODULES}
     files.update({"LICENSE.reach": reach / "LICENSE", "LICENSE": ROOT.parent / "LICENSE"})
-    for name in ("herdr-plugin.toml", "popup.py"):
+    for name in ("herdr-plugin.toml", "popup.py", "files.py"):
         files[name] = ROOT / "remote" / name
     for source in files.values():
         if not source.is_file() or source.is_symlink():
