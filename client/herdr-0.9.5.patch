@@ -1,3 +1,13 @@
+--- a/src/client/mod.rs
++++ b/src/client/mod.rs
+@@ -2325,6 +2325,7 @@
+                         outcome.repaint |= notification_repaint
+                             | shell.tick_copy_feedback(now)
+                             | shell.tick_workspace_highlight(now)
++                            | shell.tick_homerow(now)
+                             | shell.tick_endpoint_error(now);
+                         let frame = outcome
+                             .repaint
 --- a/src/client/shell/agent_sidebar.rs
 +++ b/src/client/shell/agent_sidebar.rs
 @@ -241,7 +241,7 @@
@@ -236,6 +246,22 @@
              Self::Onboarding => ClientShellOverlayKind::Onboarding,
              Self::ProductAnnouncement(_) => ClientShellOverlayKind::ProductAnnouncement,
              Self::ReleaseNotes(_) => ClientShellOverlayKind::ReleaseNotes,
+@@ -884,6 +888,7 @@
+     pub(super) remote_collapsed_groups: HashMap<ClientEndpointId, HashSet<String>>,
+     pub(super) workspace_scroll: usize,
+     pub(super) agent_scroll: usize,
++    pub(super) homerow_reader: homerow::Reader,
+     pub(super) pending_agent_reveal: Option<(ClientEndpointId, String)>,
+     pub(super) tab_scroll: usize,
+     pub(super) mobile_switcher_scroll: usize,
+@@ -1058,6 +1063,7 @@
+             remote_collapsed_groups,
+             workspace_scroll: 0,
+             agent_scroll: 0,
++            homerow_reader: Default::default(),
+             pending_agent_reveal: None,
+             tab_scroll: 0,
+             mobile_switcher_scroll: 0,
 --- a/src/client/shell/tabs.rs
 +++ b/src/client/shell/tabs.rs
 @@ -9,6 +9,7 @@

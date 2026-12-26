@@ -6,6 +6,7 @@ mod movement;
 mod preview;
 pub(super) use movement::Preview;
 use movement::Step;
+pub(super) use preview::Reader;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Jump {

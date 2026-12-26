@@ -131,7 +131,12 @@ class HerdrTest(unittest.TestCase):
 
     def assert_sidebar(self, *expected):
         def labels():
-            return tuple(agent["tokens"].get("homerow") for agent in self.herdr.call("agent", "list")["agents"])
+            values = tuple(agent["tokens"].get("homerow") for agent in self.herdr.call("agent", "list")["agents"])
+            # クライアント側のプレビューは他の画面と共有するメタデータを書き換えない。
+            if values != expected and any(label.startswith("▶") for label in expected):
+                screen = self.herdr.screen()
+                return tuple("▶" + label if label and "▶" + label in screen else label for label in values)
+            return values
 
         self.herdr.wait(lambda: labels() == expected)
         self.assertEqual(labels(), expected)

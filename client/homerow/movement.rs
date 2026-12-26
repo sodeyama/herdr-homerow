@@ -1,6 +1,7 @@
 //! 移動中は選択だけを変える。決定するまで各サーバーの既読状態は変えない。
 use super::*;
 use crossterm::event::KeyModifiers;
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
@@ -152,6 +153,8 @@ impl Target {
 #[derive(Debug)]
 pub(in crate::client::shell) struct Preview {
     pub(super) target: Target,
+    pub(super) text: String,
+    pub(super) refresh: Instant,
     original_scroll: usize,
 }
 
@@ -177,6 +180,8 @@ impl ClientShellState {
         self.overlay = Some(ClientShellOverlay::Homerow(Preview {
             target,
             original_scroll,
+            text: String::new(),
+            refresh: Instant::now(),
         }));
     }
 
