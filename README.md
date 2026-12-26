@@ -201,6 +201,8 @@ The stock plugin uses Herdr's public plugin API.
 
 The [optional 0.9.5 client](client/README.md) assigns keys in sidebar order across online machines. It uses the machine and pane ID together, so identical IDs on two machines are safe. Direct jumps, `j` and `k`, and `space` can cross machines. `h` and `l` stay in the workspace you are previewing. The client handles rapid keystrokes while it loads the preview. Focus changes only on `esc` or `enter`. Only the local machine needs the plugin.
 
+Press `/` after the prefix to see your local shortcuts while working on a remote machine. With [Reach on the remote machine](client/README.md#リモートで使えるショートカット), use `,` to list its agents and `.` to open web links locally or preview files remotely.
+
 ## Good to know
 
 - **Tab labels are real tab names.** Herdr has no other way for a plugin to write in the tab bar, so `logs` becomes `w logs`, and scripts that look up tabs by name will see that. Uninstalling restores your names. Tabs you never named keep their number as a fixed name.
