@@ -1,10 +1,12 @@
-//! 手元の設定で定義された homerow の移動だけをクライアントで扱う。
+//! 手元の設定で割り当てた homerow と Reach の操作をマシンに合わせて振り分ける。
 use super::*;
 use crate::config::{ActionKeybinds, CustomCommandAction, Keybinds};
 use crate::input::{KeybindAction, TerminalKey};
+mod menu;
 mod movement;
 mod preview;
 mod waiting;
+pub(super) use menu::Menu;
 pub(super) use movement::Preview;
 use movement::Step;
 pub(super) use preview::Reader;
@@ -16,6 +18,7 @@ enum Jump {
     Tab(usize),
     Move(Step),
     Waiting,
+    Help,
 }
 
 #[derive(Default)]
@@ -23,6 +26,7 @@ pub(super) struct Bindings {
     shortcuts: Vec<(ActionKeybinds, Jump)>,
     agent_labels: Vec<String>,
     tab_labels: Vec<String>,
+    help: Vec<String>,
 }
 
 impl Bindings {
@@ -41,9 +45,21 @@ impl Bindings {
             if command.action != CustomCommandAction::PluginAction {
                 continue;
             }
+            if let Some(name) = command.command.strip_prefix("sodeyama.reach.") {
+                let description = command.description.as_deref().unwrap_or(name);
+                result
+                    .help
+                    .push(menu::entry(&command.bindings, description));
+            }
             let Some(id) = command.command.strip_prefix("sodeyama.homerow.") else {
                 continue;
             };
+            if id == "help" {
+                result
+                    .shortcuts
+                    .push((command.bindings.clone(), Jump::Help));
+                continue;
+            }
             if id == "next-waiting" {
                 result
                     .shortcuts
@@ -154,6 +170,8 @@ impl ClientShellState {
         };
         match jump {
             Jump::Move(step) => self.move_homerow(step),
+            Jump::Help if !self.active_endpoint_id.is_local() => self.homerow_help(),
+            Jump::Help => return false,
             _ if !self.multi_endpoint_active() => return false,
             Jump::Waiting => self.homerow_waiting(outcome),
             Jump::Agent(index) => {

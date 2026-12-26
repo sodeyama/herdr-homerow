@@ -126,6 +126,16 @@ class Machines(unittest.TestCase):
 
         self.assertTrue(self.local.wait(reached), f"移動失敗 {endpoint is self.remote=} {pane=}")
 
+    def test_remote_help(self):
+        self.send("\x02v")
+        self.check_focus(self.remote, self.v)
+        for key in ("/", "／"):
+            self.send("\x02" + key)
+            self.check_screen("agents, in sidebar order", "tabs of this workspace", "this overview")
+            self.send("ｊｋ\x1b")
+            self.check_screen("REMOTE-11")
+            self.check_focus(self.remote, self.v)
+
     def test_machines(self):
         for key, endpoint, pane in (("ｖ", self.remote, self.v), ("b", self.remote, self.b),
                                     ("ｘ", self.local, self.x), ("v", self.remote, self.v),
