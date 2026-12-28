@@ -1,4 +1,4 @@
-# python3 record.py --reach ../../../herdr-reach reach.json && vhs reach.tape
+# python3 record.py --reach ../../../herdr-reach --shortcuts reach.json && vhs reach.tape
 Output reach.gif
 Source "style.tape"
 Hide

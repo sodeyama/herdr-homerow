@@ -58,7 +58,7 @@ exec cat >/dev/null
 """
 
 
-def populate(host, machine, spaces, reach=False):
+def populate(host, machine, spaces, show_url=False):
     initial = host.call("workspace", "list")["workspaces"][0]["workspace_id"]
     panes = {}
     for space, agent, state, title in spaces:
@@ -66,12 +66,14 @@ def populate(host, machine, spaces, reach=False):
         script = host.root / f"{space}.sh"
         status = {"idle": r"\033[32m✓", "working": r"\033[33m◐", "blocked": r"\033[31m?"}[state]
         content = status + r"\033[0m " + STATUS[state]
-        if reach and space == "analytics":
+        if space == "analytics":
             (host.root / space / "report.md").write_text(
                 "# Session backfill\n\nEvents read       8,420\nSessions added    1,706\nRejected rows         0\n\n"
                 "All event counts match the source.\n"
             )
             content += r"\n\n  Results saved to report.md"
+            if show_url:
+                content += r"\n  Dashboard: https://example.org/analytics"
         script.write_text(SCREEN.format(title=title, agent=agent, space=space, machine=machine, status=content))
         host.run("pane", "run", pane, f"exec sh {script}")
         host.agent(pane, agent, state)
@@ -86,17 +88,16 @@ def populate(host, machine, spaces, reach=False):
     return panes
 
 
-def main(output, reach):
-    local = Sandbox(BINARY, CONFIG + (REACH_KEYS if reach else ""), COLUMNS - 1, ROWS)
+def main(output, reach, shortcuts):
+    local = Sandbox(BINARY, CONFIG + REACH_KEYS, COLUMNS - 1, ROWS)
     remote = Sandbox(REMOTE, CONFIG, COLUMNS, ROWS)
     try:
         selection = connect(local, remote)
         remote.start()
-        other = populate(remote, "SimRemote", SERVER, reach)
-        if reach:
-            package = remote.root / "plugin-package"
-            prepare(reach, package)
-            remote.run("plugin", "link", str(package))
+        other = populate(remote, "SimRemote", SERVER, show_url=not shortcuts)
+        package = remote.root / "plugin-package"
+        prepare(reach, package)
+        remote.run("plugin", "link", str(package))
         local.start()
         home = populate(local, "Local", LOCAL)
         local.link_plugin()
@@ -108,7 +109,7 @@ def main(output, reach):
         first = local.redraw()
         if "[a]" not in first or "SimRemote" not in first:
             raise RuntimeError("複数マシン対応の Herdr 0.9.5 を HERDR_BIN に指定してください")
-        intro = "Reach on SimRemote" if reach else "10 agents across two machines"
+        intro = "Reach on SimRemote" if shortcuts else "10 agents across two machines"
         frames = [[0, first, ["", intro]]]
         clock = 0.0
         decode = codecs.getincrementaldecoder("utf-8")("replace").decode
@@ -136,22 +137,32 @@ def main(output, reach):
 
         capture(1.5)
         step("\x02a", "ctrl+b a", "Jump to agent 10 on SimRemote", "release", 2.1)
-        if reach:
+        if shortcuts:
             step("\x02,", "ctrl+b ,", "List agents on SimRemote", None, 2.5)
             step("8", "8", "Select analytics by its sidebar key", "analytics", 2.0)
             step("\x02.", "ctrl+b .", "Find files in the selected pane", None, 2.3)
-            step("a", "a", "Read report.md on SimRemote", None, 2.7)
-            step("\x1b", "esc", "Close the preview", "analytics", 1.4)
+        else:
+            step("\x026", "ctrl+b 6", "Back to local docs", "docs", 1.5)
+            step("\x02j", "ctrl+b j", "Preview the next agent on SimRemote", "docs", 1.9)
+            step("j", "j", "Next agent  /  analytics", "docs", 1.4)
+            step("k", "k", "Previous agent  /  search", "docs", 1.4)
+            step("j", "j", "Next agent  /  analytics", "docs", 1.4)
+            step("\r", "enter", "Focus analytics", "analytics", 1.5)
+            step("\x02w", "ctrl+b w", "Jump straight to the logs tab", "logs")
+            step("\x02h", "ctrl+b h", "Preview the previous tab", "logs", 1.7)
+            step("l", "l", "Next tab  /  logs", "logs", 1.5)
+            step("h", "h", "Previous tab  /  analytics", "logs", 1.5)
+            step("\r", "enter", "Focus the analytics pane", "analytics", 1.4)
+            step("\x02.", "ctrl+b .", "Reach  /  Pick a link or file", None, 2.2)
+            step("\t", "tab", "Switch from links to remote files", None, 1.9)
+        step("a", "a", "Read report.md on SimRemote", None, 2.7)
+        step("\x1b", "esc", "Close the preview", "analytics", 1.4)
+        if shortcuts:
             step("\x02/", "ctrl+b /", "Check local shortcuts from SimRemote", None, 2.6)
             step("\x1b", "esc", "Return to analytics", "analytics", 1.3)
         else:
-            step("\x026", "ctrl+b 6", "Back to local docs", "docs")
-            step("\x02j", "ctrl+b j", "Preview search on SimRemote", "docs", 2.1)
-            step("j", "j", "Preview analytics without the prefix", "docs")
-            step("\r", "enter", "Focus analytics", "analytics")
-            step("\x02w", "ctrl+b w", "Switch to the logs tab", "logs", 2.1)
-            step("\x02 ", "ctrl+b space", "Answer a question on Local", "billing", 2.2)
-            step("\x021", "ctrl+b 1", "Return to storefront", "storefront")
+            step("\x02 ", "ctrl+b space", "Jump to a question on Local", "billing", 2.0)
+            step("\x021", "ctrl+b 1", "Return to storefront", "storefront", 1.4)
         Path(output).write_text(json.dumps({"columns": COLUMNS, "rows": ROWS, "length": clock, "frames": frames}))
     finally:
         local.close()
@@ -161,6 +172,7 @@ def main(output, reach):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--reach", type=Path, help="Reach のデモを収録する場合にソースの場所を指定")
+    parser.add_argument("--reach", type=Path, required=True, help="Reach のソースの場所")
+    parser.add_argument("--shortcuts", action="store_true", help="2 本目のショートカット紹介を収録")
     args = parser.parse_args()
-    main(args.output, args.reach)
+    main(args.output, args.reach, args.shortcuts)
