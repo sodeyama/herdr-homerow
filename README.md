@@ -12,15 +12,16 @@
 ![Python 3.9+](https://img.shields.io/badge/Python-3.9%2B-9ece6a)
 [![MIT](https://img.shields.io/badge/license-MIT-e0af68)](LICENSE)
 
-<img src="assets/demo/demo.gif" alt="Jump to remote agent 10 with Ctrl+B then a, preview remote agents from Local with j, press Enter to focus, switch to logs with w and return to a question with Space" width="860">
+<img src="assets/demo/demo.gif" alt="Preview remote agents with j and k, press Enter to focus, jump to logs with Ctrl+B then w, and preview tabs with h and l. Press Ctrl+B then period, Tab and a to read report.md." width="860">
 
-<sub>Recorded with the optional multi-machine client and two Herdr instances. The SSH connection and agents are simulated.</sub>
+<sub>Recorded with the multi-machine client, Reach and two Herdr instances. The SSH connection and agents are simulated.</sub>
 
 </div>
 
 In the demo, the sidebar shows `[a]` next to `release`. Press `Ctrl+B`, then `a` to jump straight to the tenth agent. The same pattern works for tabs. Press `Ctrl+B`, then `w` for `w logs`.
 
 - **Preview before switching.** Press `Ctrl+B`, then `j`. Keep moving with `j` / `k` for agents or `h` / `l` for tabs. Press `Enter` to go there.
+- **Open links and files on screen.** With [Reach](#use-reach-with-remote-agents-and-files), press `Ctrl+B`, then `.`. In the demo, `Tab` switches from URLs to files and `a` opens `report.md`.
 - **Find who needs you.** Press `Ctrl+B`, then `Space`. Questions come first, followed by work that finished while you were away.
 - **Check your shortcuts.** Press `Ctrl+B`, then `/`. On macOS you can also [enable fullwidth keys](#japanese-chinese-and-korean-input-on-macos).
 
@@ -126,7 +127,9 @@ The same goes for `b`, `e`, `g`, `n`, `o`, `p`, `r`, `s`, `v` and `w`. Setup lis
 2. Detach and reconnect to the same session with the new binary. Keep the server running to preserve your panes.
 3. Use local key bindings. Check that the sidebar labels continue across online machines.
 
-In the demo, press `Ctrl+B`, then `j` from local `[6] docs` to preview remote `[7] search`. Press `j` again for `[8] analytics`. Focus stays on docs until you press `Enter`. The `Space` shortcut also crosses machines. The `h` and `l` keys stay within the workspace you're previewing.
+In the first demo, press `Ctrl+B`, then `j` from local `[6] docs` to preview remote `[7] search`. Press `j` for `[8] analytics` and `k` to go back to `search`. Focus stays on docs until you press `j`, then `Enter` to select analytics.
+
+Press `Ctrl+B`, then `w` to jump straight to the logs tab. Press `Ctrl+B`, then `h` to preview the previous tab. Use `l` to see the logs again, then `h` and `Enter` to return to the agent.
 
 **Navigation and shortcut help need no remote plugin.** Press `Ctrl+B`, then `/` to see your local shortcuts even when a remote pane is selected. The client also accepts `／` and `・`.
 
