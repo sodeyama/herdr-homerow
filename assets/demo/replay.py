@@ -1,24 +1,19 @@
-"""Play a recording from record.py, with the pressed keys written below the screen."""
+"""record.py の出力を再生し、下部に操作キーと説明を表示する。"""
 
 import json
 import re
 import sys
 import time
 
-PURPLE, DIM, BOLD, RESET = "\033[38;2;187;154;247m", "\033[38;2;120;130;170m", "\033[1m", "\033[0m"
+GOLD, BOLD, RESET = "\033[38;2;224;175;104m", "\033[1m", "\033[0m"
 CAP = "\033[48;2;65;72;104m\033[38;2;255;255;255m\033[1m"
+INCOMPLETE = re.compile(r"\033(?:\[[0-?]*[ -/]*|\][^\007\033]*(?:\033)?)?\Z")
 
 
 def caption(text):
-    kind, _, rest = text.partition(" ")
-    if kind == "key":
-        key, target = rest.split(" ", 1)
-        return f"{CAP} ctrl+b {RESET} {CAP} {key} {RESET}  {PURPLE}→{RESET}  {BOLD}{target}{RESET}"
-    return {
-        "before": f"{DIM}plain Herdr: 12 agents, keys for the first 9 at most, nothing on screen says which{RESET}",
-        "setup": f"{BOLD}herdr plugin action invoke sodeyama.homerow.setup{RESET}",
-        "end": f"{DIM}every agent and every tab, one key after the prefix{RESET}",
-    }[kind]
+    keys, title = text
+    labels = " ".join(f"{CAP} {key} {RESET}" for key in keys.split())
+    return f"{GOLD}{BOLD}homerow{RESET}   {labels}  \033[38;2;192;202;245m{BOLD}{title}{RESET}"
 
 
 def main(path):
@@ -26,10 +21,15 @@ def main(path):
     row, current = recording["rows"] + 2, ""
     sys.stdout.write("\033[?1049h\033[?25l\033[2J")
     begin = time.monotonic()
+    pending = ""
     for moment, output, text in recording["frames"]:
         time.sleep(max(0, moment - (time.monotonic() - begin)))
         current = caption(text) if text else current
-        # Keep the replay inert: no cursor or mouse modes, no questions to the terminal.
+        # PTY の読み取り境界で分割された制御列の途中に字幕を挿入しない。
+        output, pending = pending + output, ""
+        if tail := INCOMPLETE.search(output):
+            output, pending = output[:tail.start()], tail.group()
+        # 再生時はカーソルやマウスの設定を変えず、端末への問い合わせも取り除く。
         output = re.sub(r"\033\](?:[^\007\033])*(?:\007|\033\\)", "", output)
         output = re.sub(r"\033\[(?:\?[\d;]*[hlu]|[>=]?\d*c|\d*n|[<>=][\d;]*u)", "", output)
         sys.stdout.write(output + f"\0337\033[{row};1H\033[0m\033[2K  {current}\0338")
